@@ -1,0 +1,470 @@
+# AI Firewall - Build & Deployment Guide
+
+## Professional Build Instructions
+
+### System Requirements Validation
+
+Before building, verify your environment meets these requirements:
+
+#### Host System (for testing/benchmarking)
+```bash
+# Hardware
+- CPU: 8+ cores (Intel i7/i9 or AMD Ryzen 7/9)
+- RAM: 16+ GB
+- GPU: NVIDIA RTX 2070 or better (for benchmarking)
+- Storage: 50+ GB SSD (for models, datasets, Docker images)
+
+# Software
+- OS: Windows 11 Professional/Enterprise (for Hyper-V)
+      Ubuntu 22.04 LTS or CentOS Stream 9 (native Linux)
+- Docker: 20.10+ with Docker Compose 2.0+
+- NVIDIA Driver: 545+ (for GPU systems)
+- CUDA Toolkit: 12.2+ (for GPU development)
+- cuDNN: 8.6+ (optional, for advanced ML ops)
+- Python: 3.11 (installed via Docker, not required on host)
+- Git: 2.30+
+```
+
+#### Validate Prerequisites
+
+```bash
+# Check Docker installation
+docker --version
+docker-compose --version
+
+# Check GPU availability (if applicable)
+nvidia-smi
+
+# Check NVIDIA Container Runtime (if GPU available)
+docker run --rm --gpus all nvidia/cuda:12.2-base nvidia-smi
+```
+
+---
+
+## Build Process
+
+### Step 1: Environment Setup
+
+```bash
+# Clone repository
+cd ~/workspace
+git clone <repo-url> ai-firewall
+cd ai-firewall
+
+# Create environment file
+cp .env.example .env
+
+# Edit .env for your environment
+nano .env  # or vi, code, etc.
+
+# CRITICAL: Review these settings in .env
+```
+
+**Required .env Parameters for Build:**
+
+```ini
+# GPU Configuration (CRITICAL)
+GPU_ENABLED=true                    # false for CPU-only testing
+CUDA_VISIBLE_DEVICES=0              # GPU device ID to use
+GPU_DEVICE_ID=0                     # Matching device ID
+
+# Network Capture Interface (CRITICAL)
+CAPTURE_INTERFACE=eth0              # Linux: ip route | grep default
+                                    # macOS: ifconfig (look for en0, en1)
+                                    # Windows (WSL2): ip route | grep 0.0.0.0
+
+# Database Credentials (CHANGE for production)
+DB_PASSWORD=firewall_password_change_me
+INFLUX_PASSWORD=influx_password_change_me
+REDIS_PASSWORD=redis_password_change_me
+
+# API Security (CHANGE for production)
+API_KEY=dev_key_insecure_change_in_production
+
+# Logging
+LOG_LEVEL=INFO                      # DEBUG for development, INFO for production
+```
+
+### Step 2: Determine Capture Interface
+
+This is critical for packet capture to function:
+
+**Linux/WSL2:**
+```bash
+# List all interfaces
+ip link show
+
+# Find default interface
+ip route | grep default
+
+# Use that interface name in .env
+# Example: eth0, wlan0, enp0s3, etc.
+```
+
+**macOS:**
+```bash
+# List interfaces
+ifconfig
+
+# Common interfaces: en0 (Ethernet), en1 (WiFi)
+# Use in .env
+```
+
+**Windows (native - not supported in Phase 1):**
+- Phase 1 requires Linux-based system or WSL2
+- npcap/WinPcap support coming in Phase 2
+
+### Step 3: Build Docker Images
+
+```bash
+# Build all services (backend, capture, frontend)
+docker-compose build --progress=plain
+
+# Verify images were created
+docker images | grep ai-firewall
+
+# Expected outputs:
+# ai-firewall-backend:latest
+# ai-firewall-capture:latest
+# ai-firewall-frontend:latest
+```
+
+#### Build Troubleshooting
+
+**Issue:** Build fails with "CUDA not found"
+```bash
+# Solution: Verify NVIDIA Container Runtime
+docker info | grep nvidia
+
+# If missing, install:
+# Ubuntu: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html
+distribution=$(. /etc/os-release;echo $ID$VERSION_ID) \
+   && curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg \
+   && curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
+     sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
+     sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+sudo systemctl restart docker
+```
+
+**Issue:** Build fails in capture service (Scapy/libpcap)
+```bash
+# Solution: Ensure libpcap-dev in base image
+# This is handled in Dockerfile.capture, but verify:
+docker build -f Dockerfile.capture -t ai-firewall-capture . --progress=plain
+```
+
+**Issue:** Frontend build fails
+```bash
+# Solution: Verify Node dependencies
+cd frontend && npm install && npm run build
+```
+
+### Step 4: Runtime Questions & Validation
+
+These questions guide your deployment strategy:
+
+#### Q1: GPU or CPU Mode?
+
+**Decision Impact:**
+- **GPU:** Better performance (2-15× faster inference), higher power consumption
+- **CPU:** Sufficient for Phase 1 capture, no special hardware required
+
+```bash
+# To run in GPU mode:
+GPU_ENABLED=true
+docker-compose up -d
+
+# To run in CPU mode:
+GPU_ENABLED=false
+docker-compose up -d
+
+# Verify mode at runtime:
+curl -H "X-API-Key: dev_key_insecure_change_in_production" \
+     http://localhost:8000/api/v1/status/gpu | jq '.cuda_available'
+```
+
+**Recommendation:**
+- Host (2070 Super): GPU mode for benchmarking
+- Test VMs: CPU mode (unless GPU passthrough configured)
+
+---
+
+#### Q2: Packet Capture Interface Selection
+
+**Decision Impact:**
+- Wrong interface: No packets captured
+- Multiple interfaces: Choose monitoring span port or mirror traffic
+
+```bash
+# Current capture interface
+grep CAPTURE_INTERFACE .env
+
+# To verify correct choice:
+docker-compose exec capture-service tcpdump -i <interface> -c 10
+
+# Expected: See network traffic
+```
+
+**Scenarios:**
+
+| Scenario | Interface | Note |
+|----------|-----------|------|
+| **Host monitoring** | Any active NIC (eth0, wlan0, en0) | Captures traffic from that NIC |
+| **Hypervisor bridge** | br0 or vnet0 | Captures traffic between VMs |
+| **TAP/SPAN port** | mirror0 or dedicated tap | Pre-mirrored traffic from switch |
+| **localhost only** | lo or 127.0.0.1 | Only for testing, very limited |
+| **All traffic** | any (if supported) | High overhead, not recommended |
+
+**Recommendation:**
+- Local testing: Use your primary NIC (auto-detect with `ip route`)
+- Lab deployment: Use SPAN port from network switch (no performance impact)
+
+---
+
+#### Q3: Persistence & Data Strategy
+
+**Decision Impact:**
+- Persistent volumes: Data survives container restarts
+- Ephemeral: Clean slate on every restart
+
+```bash
+# Persistent deployment (production-like):
+docker-compose up -d
+# Data persists in postgres_data/, influxdb_data/, redis_data/
+
+# Ephemeral deployment (testing):
+docker-compose up -d
+docker-compose down -v  # Remove volumes on shutdown
+```
+
+**Recommendation:**
+- Local testing: Ephemeral (faster reset cycles)
+- Integration testing: Persistent (see behavior across restarts)
+- Production: Persistent + backups (see Phase 6)
+
+---
+
+#### Q4: Authentication Strategy
+
+**Decision Impact:**
+- Simple API key: Easier for Phase 1 testing, not production-safe
+- mTLS: Production-ready but complex setup
+
+```bash
+# Phase 1: Simple API key
+API_KEY=dev_key_insecure_change_in_production
+
+curl -H "X-API-Key: dev_key_insecure_change_in_production" \
+     http://localhost:8000/api/v1/capture/stats
+
+# Phase 4: mTLS + key rotation
+# (Implemented during security hardening phase)
+```
+
+**Recommendation:**
+- Phase 1/2/3: Use simple API key (change defaults)
+- Phase 4 hardening: Upgrade to mTLS + certificate pinning
+
+---
+
+#### Q5: Logging & Observability
+
+**Decision Impact:**
+- INFO: Normal operation, reasonable log volume
+- DEBUG: Verbose, helps troubleshooting, high volume
+
+```bash
+# Development/debugging:
+LOG_LEVEL=DEBUG
+
+# Production:
+LOG_LEVEL=INFO
+
+# Verify in logs:
+docker-compose logs backend | grep "Log level\|loglevel"
+```
+
+**Recommendation:**
+- Phase 1: DEBUG (understand system behavior)
+- Phase 2+: INFO (after stable, switch to DEBUG only when investigating)
+
+---
+
+## Runtime Validation Checklist
+
+After `docker-compose up -d`, validate:
+
+### Connectivity Tests
+
+```bash
+# 1. All services healthy
+docker-compose ps
+# Expect: All "Up" status
+
+# 2. Backend reachable
+curl http://localhost:8000/health
+# Expect: 200 OK with status: "healthy"
+
+# 3. Frontend accessible
+curl http://localhost:3000/
+# Expect: 200 OK with HTML content
+
+# 4. Database connectivity
+docker-compose exec postgres psql -U firewall_user -d aifirewall -c "SELECT 1;"
+# Expect: Output "1" (successful query)
+
+# 5. Redis connectivity
+docker-compose exec redis redis-cli -a $(grep REDIS_PASSWORD .env | cut -d= -f2) ping
+# Expect: PONG
+```
+
+### Capture Validation
+
+```bash
+# 1. Verify capture service is running
+docker-compose logs capture-service | tail -20
+# Expect: "Packet capture on interface: ..." messages
+
+# 2. Generate traffic for capture
+ping 8.8.8.8 &
+sleep 3
+kill %1
+
+# 3. Check captured packets
+curl -H "X-API-Key: dev_key_insecure_change_in_production" \
+     http://localhost:8000/api/v1/capture/stats | jq '.packet_count'
+# Expect: Non-zero number
+
+# 4. Verify Redis streams
+docker-compose exec redis redis-cli XLEN capture:packets
+# Expect: Non-zero number
+```
+
+### GPU Validation (if GPU enabled)
+
+```bash
+# 1. Verify GPU detection
+curl -H "X-API-Key: dev_key_insecure_change_in_production" \
+     http://localhost:8000/api/v1/status/gpu | jq '.cuda_available'
+# Expect: true
+
+# 2. Check GPU metrics
+curl -H "X-API-Key: dev_key_insecure_change_in_production" \
+     http://localhost:8000/api/v1/status/gpu | jq '.gpu_metrics'
+# Expect: GPU device info with utilization, memory, temperature
+
+# 3. Monitor GPU during traffic generation
+nvidia-smi -l 1
+# In another terminal:
+ping 8.8.8.8 -f  # Flood ping
+# Expect: GPU utilization increases (Phase 2+)
+```
+
+### Performance Baseline
+
+```bash
+# Baseline metric collection
+curl -H "X-API-Key: dev_key_insecure_change_in_production" \
+     http://localhost:8000/api/v1/capture/stats > baseline.json
+
+jq . baseline.json
+# Expect: See packet_count, flow_count, bytes_processed
+
+# Wait 60 seconds with traffic
+ping 8.8.8.8 -f &
+sleep 60
+kill %1
+
+# Check growth
+curl -H "X-API-Key: dev_key_insecure_change_in_production" \
+     http://localhost:8000/api/v1/capture/stats > after.json
+
+# Calculate throughput
+jq '.total_packets' baseline.json after.json  # Should show increase
+
+# Phase 1 baseline (on NVIDIA 2070 Super):
+# - Packet capture: 50k-100k pps
+# - Memory: 500MB-1GB
+# - CPU: 20-40% (single core)
+# - GPU: ~5% (idle in Phase 1, no ML yet)
+```
+
+---
+
+## Deployment Targets & Considerations
+
+### Local Machine (Benchmarking)
+- **Pros:** Full GPU access, fast iteration, real hardware
+- **Cons:** Not isolated, affects host performance
+- **Recommendation:** Use for Phase 1-3 development
+
+```bash
+docker-compose up -d
+# Monitor real-time:
+watch -n 1 'docker stats ai-firewall-backend'
+```
+
+### Linux VM (XenServer, KVM, Hyper-V)
+- **Pros:** Isolated, realistic deployment, multiple VMs for testing
+- **Cons:** Requires hypervisor setup, GPU passthrough optional
+- **Recommendation:** Use for integration testing, QA
+
+```bash
+# On hypervisor host:
+virt-install ... --graphics none --serial pty input=pty output=pty
+
+# Inside VM:
+# - Install Ubuntu 22.04 minimal
+# - Install Docker
+# - Clone ai-firewall repo
+# - Follow build steps above
+```
+
+### Windows VM (Hyper-V)
+- **Pros:** Can test on same hardware as expected deployment
+- **Cons:** WSL2 adds complexity, no native Docker
+- **Recommendation:** Phase 2+ (after capture stabilized)
+
+```bash
+# In Windows VM:
+wsl --install --distribution Ubuntu-22.04
+# Inside WSL:
+# - Follow Linux build steps
+# - Docker Desktop for Windows with WSL2 backend enabled
+```
+
+---
+
+## Troubleshooting Matrix
+
+| Symptom | Cause | Resolution |
+|---------|-------|-----------|
+| 0 packets captured | Wrong interface | Verify CAPTURE_INTERFACE with `ip link show` |
+| "Cannot connect to Redis" | Redis not running/password wrong | `docker-compose logs redis`, check REDIS_PASSWORD |
+| GPU not detected | NVIDIA runtime missing | Install nvidia-container-toolkit |
+| High latency (>100ms) | CPU oversubscribed | Reduce LOG_LEVEL to INFO, disable DEBUG |
+| Frontend blank page | API not reachable | Check backend logs, verify firewall |
+| Database migration error | Schema not initialized | `alembic upgrade head` (Phase 2+) |
+
+---
+
+## Security Considerations (Phase 1)
+
+- ⚠️ **API Key is plaintext in .env** — Keep out of version control, use secrets manager in production
+- ⚠️ **Database passwords default** — Change all default passwords before any network exposure
+- ⚠️ **Audit logs readable by all containers** — Restrict file permissions in production
+- ✅ **JSON audit trail** — Already structured for SIEM ingestion
+
+---
+
+## Next Steps
+
+After successful build & validation:
+
+1. **Run integration tests** (Phase 1 complete)
+2. **Benchmark GPU vs CPU** (document baseline)
+3. **Prepare datasets for Phase 2** (CICIDS2017, UNSW-NB15)
+4. **Review Phase 2 ML architecture** (models, training pipeline)
+
+See `PHASE_2_ML_GUIDE.md` for ML model specifications and training procedures.
