@@ -1,0 +1,141 @@
+version: '3.9'
+
+services:
+  # PostgreSQL for configuration, rules, audit logs
+  postgres:
+    image: postgres:15-alpine
+    container_name: ai-firewall-postgres
+    environment:
+      POSTGRES_DB: aifirewall
+      POSTGRES_USER: firewall_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-firewall_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U firewall_user -d aifirewall"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # InfluxDB for time-series metrics (traffic, alerts, performance)
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: ai-firewall-influxdb
+    environment:
+      INFLUXDB_DB: aifirewall_metrics
+      INFLUXDB_ADMIN_USER: admin
+      INFLUXDB_ADMIN_PASSWORD: ${INFLUX_PASSWORD:-influx_password}
+      INFLUXDB_HTTP_AUTH_ENABLED: 'true'
+    ports:
+      - "8086:8086"
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8086/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for message queues and caching
+  redis:
+    image: redis:7-alpine
+    container_name: ai-firewall-redis
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-redis_password}
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis_password}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Packet capture service (separate from FastAPI)
+  capture-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.capture
+    container_name: ai-firewall-capture
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      CAPTURE_INTERFACE: ${CAPTURE_INTERFACE:-eth0}
+      GPU_ENABLED: ${GPU_ENABLED:-true}
+      CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
+    depends_on:
+      redis:
+        condition: service_healthy
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    privileged: true
+    volumes:
+      - /proc:/proc:ro
+    networks:
+      - firewall-net
+    restart: unless-stopped
+
+  # FastAPI backend service
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: ai-firewall-backend
+    environment:
+      DATABASE_URL: postgresql://firewall_user:${DB_PASSWORD:-firewall_password}@postgres:5432/aifirewall
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_ORG: primary
+      INFLUX_BUCKET: aifirewall_metrics
+      INFLUX_TOKEN: ${INFLUX_TOKEN:-}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      API_KEY: ${API_KEY:-dev_key_insecure_change_in_production}
+      GPU_ENABLED: ${GPU_ENABLED:-true}
+      CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      influxdb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8000"
+    networks:
+      - firewall-net
+    restart: unless-stopped
+    volumes:
+      - ./backend:/app:ro
+
+  # Frontend (React)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ai-firewall-frontend
+    environment:
+      REACT_APP_API_URL: http://backend:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    networks:
+      - firewall-net
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  influxdb_data:
+  redis_data:
+
+networks:
+  firewall-net:
+    driver: bridge
