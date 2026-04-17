@@ -3,12 +3,32 @@ Signature Detection Engine - Orchestrates Snort, YARA, and custom rules.
 Hybrid threat detection combining known signatures with ML models.
 """
 import logging
+import os
 from typing import Dict, List, Optional, Any
 from datetime import datetime
 import re
 import ipaddress
 
 logger = logging.getLogger(__name__)
+
+# Configurable Snort variables — must reflect the actual deployment topology.
+# HOME_NET defaults to RFC 1918; EXTERNAL_NET defaults to "not HOME_NET".
+_HOME_NET_RAW = os.environ.get(
+    "SNORT_HOME_NET", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+)
+HOME_NET_NETWORKS = [
+    ipaddress.ip_network(n.strip(), strict=False)
+    for n in _HOME_NET_RAW.split(",") if n.strip()
+]
+
+
+def _is_home_net(ip_str: str) -> bool:
+    """Return True if *ip_str* falls within any configured HOME_NET range."""
+    try:
+        addr = ipaddress.ip_address(ip_str)
+        return any(addr in net for net in HOME_NET_NETWORKS)
+    except ValueError:
+        return False
 
 
 class SnortRule:
@@ -69,21 +89,31 @@ class SnortRule:
 
     @staticmethod
     def _ip_matches(ip: str, pattern: str) -> bool:
-        """Check if IP matches pattern (supports CIDR, negation, any)."""
-        if pattern == '$EXTERNAL_NET' or pattern == 'any':
+        """Check if IP matches pattern (supports CIDR, negation, any, Snort vars)."""
+        if not ip:
+            return False
+        if pattern == 'any':
             return True
+        # Resolve Snort variables against configured HOME_NET
         if pattern == '$HOME_NET':
-            return True
+            return _is_home_net(ip)
+        if pattern == '$EXTERNAL_NET':
+            return not _is_home_net(ip)
 
         if pattern.startswith('!'):
             return not SnortRule._ip_matches(ip, pattern[1:])
 
+        # Handle variable references with CIDR (e.g. $HOME_NET/24) — strip var
+        if pattern.startswith('$'):
+            logger.debug(f"Unresolved Snort variable in IP pattern: {pattern}")
+            return False
+
         try:
             if '/' in pattern:
-                return ipaddress.ip_address(ip) in ipaddress.ip_network(pattern)
+                return ipaddress.ip_address(ip) in ipaddress.ip_network(pattern, strict=False)
             else:
                 return ipaddress.ip_address(ip) == ipaddress.ip_address(pattern)
-        except:
+        except ValueError:
             return False
 
     @staticmethod
@@ -100,14 +130,23 @@ class SnortRule:
 
         if ':' in pattern:  # Range
             parts = pattern.split(':')
-            if parts[0] == '':
-                return port <= int(parts[1])
-            elif parts[1] == '':
-                return port >= int(parts[0])
-            else:
-                return int(parts[0]) <= port <= int(parts[1])
+            try:
+                if parts[0] == '':
+                    return port <= int(parts[1])
+                elif parts[1] == '':
+                    return port >= int(parts[0])
+                else:
+                    return int(parts[0]) <= port <= int(parts[1])
+            except (ValueError, IndexError):
+                logger.debug(f"Invalid port range pattern: {pattern}")
+                return False
 
-        return port == int(pattern)
+        try:
+            return port == int(pattern)
+        except ValueError:
+            # Handle Snort variables like $HTTP_PORTS
+            logger.debug(f"Unresolved Snort variable in port pattern: {pattern}")
+            return False
 
     def __repr__(self):
         return f"<SnortRule {self.rule_id} {self.msg}>"
@@ -217,10 +256,17 @@ class SignatureEngine:
         Returns:
             List of matched rules with metadata
         """
+        import time
+        start = time.monotonic()
+        # Budget: max 10ms per flow for signature matching
+        budget_ms = float(os.environ.get("SIG_MATCH_BUDGET_MS", "10"))
         matched = []
 
         # Check Snort rules
         for rule in self.snort_rules:
+            if (time.monotonic() - start) * 1000 > budget_ms:
+                self.logger.debug("Signature matching budget exceeded — skipping remaining rules")
+                break
             if rule.enabled and rule.matches_flow(flow_dict):
                 rule.matched_count += 1
                 matched.append({
@@ -238,6 +284,9 @@ class SignatureEngine:
                 payload = payload.encode()
 
             for rule_name, compiled_rule in self.yara_rules.items():
+                if (time.monotonic() - start) * 1000 > budget_ms:
+                    self.logger.debug("Signature matching budget exceeded — skipping YARA rules")
+                    break
                 try:
                     matches = compiled_rule.match(data=payload)
                     if matches:

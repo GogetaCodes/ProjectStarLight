@@ -12,6 +12,8 @@ from typing import Dict, Optional, List
 from datetime import datetime
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import torch
+from contextlib import contextmanager
 
 from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
@@ -51,9 +53,28 @@ class MLModelManager:
         }
         self._perf_lock = threading.Lock()
 
+        # Score distribution tracking for drift detection
+        self._score_window_size = 1000
+        self._score_history: List[float] = []
+        self._baseline_mean: Optional[float] = None
+        self._baseline_std: Optional[float] = None
+        self._drift_alert_threshold = 2.0  # z-score threshold
+
         # Device info
         self.device = gpu_manager.get_device()
         logger.info(f"ML Model Manager initialized on device: {self.device}")
+
+    @staticmethod
+    @contextmanager
+    def _cuda_stream_ctx():
+        """Use a dedicated CUDA stream for thread-safe parallel inference."""
+        if torch.cuda.is_available():
+            stream = torch.cuda.Stream()
+            with torch.cuda.stream(stream):
+                yield
+            stream.synchronize()
+        else:
+            yield
 
     def load_models(self) -> bool:
         """
@@ -238,7 +259,47 @@ class MLModelManager:
             result['scores']
         )
 
+        # Track score distribution for drift detection
+        self._track_score(result['ensemble_threat_score'])
+
         return result
+
+    def _track_score(self, score: float) -> None:
+        """Track ensemble score distribution and detect model drift."""
+        with self._perf_lock:
+            self._score_history.append(score)
+            if len(self._score_history) > self._score_window_size:
+                self._score_history = self._score_history[-self._score_window_size:]
+
+            # Establish baseline after first full window
+            if self._baseline_mean is None and len(self._score_history) >= self._score_window_size:
+                self._baseline_mean = float(np.mean(self._score_history))
+                self._baseline_std = max(float(np.std(self._score_history)), 1e-6)
+                logger.info(f"Drift baseline: mean={self._baseline_mean:.4f}, std={self._baseline_std:.4f}")
+
+            # Check for drift once baseline exists
+            if self._baseline_mean is not None and len(self._score_history) >= 100:
+                recent_mean = float(np.mean(self._score_history[-100:]))
+                z_score = abs(recent_mean - self._baseline_mean) / self._baseline_std
+                if z_score > self._drift_alert_threshold:
+                    logger.warning(
+                        f"MODEL DRIFT DETECTED: recent_mean={recent_mean:.4f}, "
+                        f"baseline_mean={self._baseline_mean:.4f}, z={z_score:.2f}"
+                    )
+
+    def get_drift_status(self) -> Dict:
+        """Return current drift detection status."""
+        with self._perf_lock:
+            n = len(self._score_history)
+            recent_mean = float(np.mean(self._score_history[-100:])) if n >= 100 else None
+            return {
+                "baseline_established": self._baseline_mean is not None,
+                "baseline_mean": self._baseline_mean,
+                "baseline_std": self._baseline_std,
+                "samples_collected": n,
+                "recent_mean": recent_mean,
+                "window_size": self._score_window_size,
+            }
 
     def score_batch(self, flows: List[Dict]) -> List[Dict]:
         """Fast batch scoring of multiple flows."""
@@ -261,13 +322,14 @@ class MLModelManager:
         return features
 
     def _score_anomaly(self, features: np.ndarray) -> Optional[Dict]:
-        """Score via anomaly detection engine."""
+        """Score via anomaly detection engine (CUDA-stream-safe)."""
         if not self.anomaly_detector:
             return None
 
         start = time.time()
         try:
-            result = self.anomaly_detector.predict(features.reshape(1, -1))
+            with self._cuda_stream_ctx():
+                result = self.anomaly_detector.predict(features.reshape(1, -1))
             inference_time = (time.time() - start) * 1000
 
             with self._perf_lock:
@@ -311,13 +373,14 @@ class MLModelManager:
             return None
 
     def _score_payload(self, payload_bytes: bytes) -> Optional[Dict]:
-        """Score via payload analyzer."""
+        """Score via payload analyzer (CUDA-stream-safe)."""
         if not self.payload_analyzer:
             return None
 
         start = time.time()
         try:
-            result = self.payload_analyzer.predict(payload_bytes)
+            with self._cuda_stream_ctx():
+                result = self.payload_analyzer.predict(payload_bytes)
             inference_time = (time.time() - start) * 1000
 
             with self._perf_lock:

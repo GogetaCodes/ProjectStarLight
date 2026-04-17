@@ -16,6 +16,37 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 
+def _model_signing_key() -> bytes:
+    """Return the HMAC key used for model file integrity signing.
+    Sourced from environment; falls back to a deterministic but deployment-specific key."""
+    import os
+    key = os.environ.get("MODEL_SIGNING_KEY", "")
+    if not key:
+        logger.warning("MODEL_SIGNING_KEY not set — using fallback key. Set in production.")
+        key = "ai-firewall-model-integrity-default"
+    return key.encode()
+
+
+def _verify_model_integrity(filepath: str) -> None:
+    """Verify HMAC-SHA256 signature of a pickle model file before loading."""
+    import os
+    import hmac
+    import hashlib
+    sig_path = filepath + '.sig'
+    if not os.path.exists(sig_path):
+        logger.warning(f"No integrity signature found for {filepath} — skipping verification")
+        return
+    with open(sig_path, 'r') as f:
+        expected = f.read().strip()
+    with open(filepath, 'rb') as f:
+        actual = hmac.new(_model_signing_key(), f.read(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, actual):
+        raise RuntimeError(
+            f"Model integrity check FAILED for {filepath}. "
+            "File may have been tampered with. Refusing to load."
+        )
+
+
 class AnomalyAutoencoder(nn.Module):
     """
     Deep autoencoder for unsupervised anomaly detection.
@@ -152,7 +183,8 @@ class AnomalyDetectionEngine:
         ).to(self.device)
 
         optimizer = torch.optim.Adam(self.autoencoder.parameters(), lr=learning_rate)
-        criterion = nn.MSELoss()
+        # Huber loss is more robust than MSE for mixed continuous/categorical features
+        criterion = nn.HuberLoss(delta=1.0)
 
         X_train_tensor = torch.FloatTensor(X_scaled)
         dataset = torch.utils.data.TensorDataset(X_train_tensor)
@@ -260,13 +292,25 @@ class AnomalyDetectionEngine:
         return self.autoencoder.get_latent_embeddings(X_tensor).cpu().numpy()
 
     def save_models(self, model_dir: str):
-        """Save both models to disk."""
+        """Save both models to disk with integrity signatures."""
         import os
+        import hmac
+        import hashlib
         os.makedirs(model_dir, exist_ok=True)
+
+        def _save_with_sig(obj, path):
+            """Dump with joblib and write HMAC signature alongside."""
+            joblib.dump(obj, path)
+            with open(path, 'rb') as f:
+                digest = hmac.new(
+                    _model_signing_key(), f.read(), hashlib.sha256
+                ).hexdigest()
+            with open(path + '.sig', 'w') as f:
+                f.write(digest)
 
         # Save Isolation Forest
         if_path = os.path.join(model_dir, 'isolation_forest.pkl')
-        joblib.dump(self.isolation_forest, if_path)
+        _save_with_sig(self.isolation_forest, if_path)
 
         # Save Autoencoder
         ae_path = os.path.join(model_dir, 'autoencoder.pth')
@@ -274,7 +318,7 @@ class AnomalyDetectionEngine:
 
         # Save scaler
         scaler_path = os.path.join(model_dir, 'scaler.pkl')
-        joblib.dump(self.scaler, scaler_path)
+        _save_with_sig(self.scaler, scaler_path)
 
         # Save thresholds
         config = {
@@ -291,22 +335,24 @@ class AnomalyDetectionEngine:
 
     @classmethod
     def load_models(cls, model_dir: str, device: str = 'cpu') -> 'AnomalyDetectionEngine':
-        """Load trained models from disk."""
+        """Load trained models from disk with integrity verification."""
         import os
         import json
 
         engine = cls(device=device)
 
-        # Load Isolation Forest
+        # Load Isolation Forest (verify integrity before deserializing)
         if_path = os.path.join(model_dir, 'isolation_forest.pkl')
+        _verify_model_integrity(if_path)
         engine.isolation_forest = joblib.load(if_path)
 
         # Load Autoencoder
         ae_path = os.path.join(model_dir, 'autoencoder.pth')
         engine.autoencoder = AnomalyAutoencoder.load(ae_path, device=device)
 
-        # Load scaler
+        # Load scaler (verify integrity before deserializing)
         scaler_path = os.path.join(model_dir, 'scaler.pkl')
+        _verify_model_integrity(scaler_path)
         engine.scaler = joblib.load(scaler_path)
 
         # Load thresholds

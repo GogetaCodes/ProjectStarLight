@@ -3,6 +3,9 @@ FastAPI backend for AI Firewall.
 Main application entry point with API endpoints.
 """
 import logging
+import os
+import time
+import threading
 from typing import Dict, Any, Optional
 from datetime import datetime
 from contextlib import asynccontextmanager
@@ -12,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from config import settings, gpu_manager
+from config import settings, gpu_manager, validate_required_settings
 from utils.gpu_monitor import get_gpu_monitor, shutdown_gpu_monitor
 from utils.audit_logging import log_api_call, log_audit_event
 from api.auth import verify_api_key_header
@@ -58,7 +61,8 @@ _models_loaded = False
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup and shutdown."""
-    # Startup
+    # Startup — validate required configuration
+    validate_required_settings()
     logger.info("AI Firewall backend starting...")
     gpu_status = gpu_manager.get_status()
     logger.info(f"GPU Manager Status: {gpu_status}")
@@ -96,14 +100,20 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS middleware
+# CORS middleware — restrict to configured origins
+_cors_origins_raw = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_origins_raw.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Will be restricted in production
+    allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type", "X-API-Key", "Authorization"],
 )
+
+# Request body size limit (default 10 MB)
+MAX_REQUEST_BODY_BYTES = int(os.environ.get("MAX_REQUEST_BODY_BYTES", str(10 * 1024 * 1024)))
 
 # ============================================================================
 # Register API Routes (Phase 3+)
@@ -167,16 +177,61 @@ class APIErrorResponse(BaseModel):
 
 
 # ============================================================================
+# Rate Limiter (in-memory, per-IP)
+# ============================================================================
+
+class _RateLimiter:
+    """Token-bucket rate limiter per client IP."""
+
+    def __init__(self, requests_per_minute: int = 60):
+        self._rpm = requests_per_minute
+        self._lock = threading.Lock()
+        self._buckets: Dict[str, list] = {}  # ip -> [timestamps]
+
+    def is_allowed(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        window = 60.0  # 1 minute
+        with self._lock:
+            bucket = self._buckets.setdefault(client_ip, [])
+            # Prune old entries
+            bucket[:] = [t for t in bucket if now - t < window]
+            if len(bucket) >= self._rpm:
+                return False
+            bucket.append(now)
+            return True
+
+
+_rate_limiter = _RateLimiter(
+    requests_per_minute=int(os.environ.get("RATE_LIMIT_RPM", "120"))
+)
+
+# ============================================================================
 # Middleware for audit logging
 # ============================================================================
 
 @app.middleware("http")
 async def audit_middleware(request: Request, call_next):
-    """Log all API calls for audit trail."""
+    """Log all API calls for audit trail with rate limiting."""
     try:
-        # Skip logging for health checks
+        # Skip logging and rate limiting for health checks
         if request.url.path in ["/health", "/docs", "/openapi.json"]:
             return await call_next(request)
+
+        # Rate limiting
+        client_ip = request.client.host if request.client else "unknown"
+        if not _rate_limiter.is_allowed(client_ip):
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Try again later."},
+            )
+
+        # Enforce request body size limit
+        content_length = request.headers.get("content-length")
+        if content_length and int(content_length) > MAX_REQUEST_BODY_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": f"Request body too large. Max {MAX_REQUEST_BODY_BYTES} bytes."},
+            )
 
         response = await call_next(request)
 
@@ -184,7 +239,10 @@ async def audit_middleware(request: Request, call_next):
         actor = request.client.host if request.client else "unknown"
         api_key = request.headers.get("X-API-Key")
         if api_key:
-            actor = f"api_key:{api_key[:8]}..."
+            # Log only a truncated hash, never raw key material
+            import hashlib
+            key_id = hashlib.sha256(api_key.encode()).hexdigest()[:8]
+            actor = f"key_id:{key_id}"
 
         log_api_call(
             method=request.method,

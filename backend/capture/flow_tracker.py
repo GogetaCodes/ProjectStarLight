@@ -48,8 +48,10 @@ class NetworkFlow:
     payload_entropy: float = 0.0
 
     # State
-    state: str = "ESTABLISHED"  # NEW, ESTABLISHED, CLOSED, TIMEOUT
+    state: str = "NEW"  # NEW, SYN_SENT, ESTABLISHED, FIN_WAIT, CLOSED, RESET, TIMEOUT
     closed_clean: bool = False
+    _fin_seen_forward: bool = field(default=False, repr=False)
+    _fin_seen_reverse: bool = field(default=False, repr=False)
 
     def get_flow_key(self) -> str:
         """Get unique flow identifier."""
@@ -73,10 +75,51 @@ class NetworkFlow:
         if metadata.tcp_flags:
             if metadata.tcp_flags not in self.tcp_flags_observed:
                 self.tcp_flags_observed.append(metadata.tcp_flags)
+            # TCP state machine
+            self._update_tcp_state(metadata.tcp_flags, direction)
 
         # Update app protocol
         if not self.app_protocol and metadata.app_protocol:
             self.app_protocol = metadata.app_protocol
+
+    def _update_tcp_state(self, flags: str, direction: str) -> None:
+        """Minimal TCP state machine for flow lifecycle tracking."""
+        flags_upper = flags.upper()
+
+        # RST always terminates
+        if 'R' in flags_upper:
+            self.state = "RESET"
+            return
+
+        # SYN (no ACK) — connection initiation
+        if 'S' in flags_upper and 'A' not in flags_upper:
+            if self.state == "NEW":
+                self.state = "SYN_SENT"
+            return
+
+        # SYN-ACK — connection accepted
+        if 'S' in flags_upper and 'A' in flags_upper:
+            if self.state in ("NEW", "SYN_SENT"):
+                self.state = "ESTABLISHED"
+            return
+
+        # FIN — graceful close (need FIN from both sides)
+        if 'F' in flags_upper:
+            if direction == "forward":
+                self._fin_seen_forward = True
+            else:
+                self._fin_seen_reverse = True
+            if self._fin_seen_forward and self._fin_seen_reverse:
+                self.state = "CLOSED"
+                self.closed_clean = True
+            elif self.state == "ESTABLISHED":
+                self.state = "FIN_WAIT"
+            return
+
+        # Regular data packet — promote NEW/SYN_SENT to ESTABLISHED
+        # (handles midstream capture where SYN was missed)
+        if 'A' in flags_upper and self.state in ("NEW", "SYN_SENT"):
+            self.state = "ESTABLISHED"
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
@@ -133,13 +176,20 @@ class FlowTracker:
         # Check if flow exists
         if forward_key in self.flows:
             flow = self.flows[forward_key]
-            flow.update_from_packet(metadata, direction="forward")
-            return flow
+            if flow.state in ("CLOSED", "RESET"):
+                # Reopen: remove stale flow, fall through to create new one
+                self._remove_flow(forward_key, flow)
+            else:
+                flow.update_from_packet(metadata, direction="forward")
+                return flow
 
         if reverse_key in self.flows:
             flow = self.flows[reverse_key]
-            flow.update_from_packet(metadata, direction="reverse")
-            return flow
+            if flow.state in ("CLOSED", "RESET"):
+                self._remove_flow(reverse_key, flow)
+            else:
+                flow.update_from_packet(metadata, direction="reverse")
+                return flow
 
         # Create new flow
         if len(self.flows) >= self.max_flows:
@@ -173,21 +223,32 @@ class FlowTracker:
         keys = self.ip_flows.get(ip, [])
         return [self.flows[k] for k in keys if k in self.flows]
 
+    def _remove_flow(self, key: str, flow: NetworkFlow) -> None:
+        """Remove a flow from storage and indexes."""
+        self.flows.pop(key, None)
+        if key in self.ip_flows.get(flow.src_ip, []):
+            self.ip_flows[flow.src_ip].remove(key)
+        if key in self.ip_flows.get(flow.dst_ip, []):
+            self.ip_flows[flow.dst_ip].remove(key)
+
     def _cleanup_old_flows(self) -> None:
-        """Remove timed out flows when reaching max capacity."""
+        """Remove timed out and terminated flows when reaching max capacity."""
         now = datetime.utcnow()
         timeout_delta = timedelta(seconds=self.timeout_seconds)
 
         to_remove = [
             key for key, flow in self.flows.items()
             if (now - flow.last_seen) > timeout_delta
+            or flow.state in ("CLOSED", "RESET")
         ]
 
         for key in to_remove:
             flow = self.flows.pop(key, None)
             if flow:
-                self.ip_flows[flow.src_ip].remove(key)
-                self.ip_flows[flow.dst_ip].remove(key)
+                if key in self.ip_flows.get(flow.src_ip, []):
+                    self.ip_flows[flow.src_ip].remove(key)
+                if key in self.ip_flows.get(flow.dst_ip, []):
+                    self.ip_flows[flow.dst_ip].remove(key)
 
         logger.debug(f"Cleaned up {len(to_remove)} expired flows")
 

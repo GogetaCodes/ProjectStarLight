@@ -127,9 +127,11 @@ class PayloadAnalyzerModel(nn.Module):
 
     @classmethod
     def load(cls, filepath: str, device: str = 'cpu') -> 'PayloadAnalyzerModel':
-        """Load model weights."""
+        """Load model weights (weights_only=True prevents arbitrary code execution)."""
         model = cls(device=device).to(device)
-        model.load_state_dict(torch.load(filepath, map_location=device))
+        model.load_state_dict(
+            torch.load(filepath, map_location=device, weights_only=True)
+        )
         model.eval()
         logger.info(f"Payload analyzer loaded from {filepath}")
         return model

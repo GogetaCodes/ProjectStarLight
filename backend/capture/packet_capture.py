@@ -148,8 +148,9 @@ class PacketCapture:
         return metadata
 
     def _extract_app_layer(self, packet, metadata: PacketMetadata) -> None:
-        """Extract application layer (Layer 7) information."""
-        # DNS
+        """Extract application layer (Layer 7) information using both port
+        mapping and payload-based signatures for non-standard port detection."""
+        # DNS (scapy-parsed)
         if DNS in packet:
             dns = packet[DNS]
             metadata.app_protocol = "DNS"
@@ -157,31 +158,59 @@ class PacketCapture:
                 query = packet[DNSQR]
                 # Parse domain name if available
 
-        # HTTP/HTTPS (basic detection)
-        if metadata.dst_port == 80:
-            metadata.app_protocol = "HTTP"
-        elif metadata.dst_port == 443:
-            metadata.app_protocol = "HTTPS"
+        # Attempt payload-based detection first (more reliable than port)
+        payload = bytes(packet[Raw].load) if Raw in packet else b""
+        if payload and not metadata.app_protocol:
+            detected = self._detect_protocol_from_payload(payload)
+            if detected:
+                metadata.app_protocol = detected
+                return
 
-        # SSH
-        elif metadata.dst_port == 22:
-            metadata.app_protocol = "SSH"
+        # Fall back to port-based detection
+        if not metadata.app_protocol:
+            port = metadata.dst_port
+            PORT_PROTOCOL_MAP = {
+                80: "HTTP", 443: "HTTPS", 22: "SSH",
+                20: "FTP", 21: "FTP", 25: "SMTP",
+                137: "SMB", 139: "SMB", 445: "SMB", 3389: "RDP",
+            }
+            metadata.app_protocol = PORT_PROTOCOL_MAP.get(port)
 
-        # FTP
-        elif metadata.dst_port in [20, 21]:
-            metadata.app_protocol = "FTP"
-
-        # SMTP
-        elif metadata.dst_port == 25:
-            metadata.app_protocol = "SMTP"
-
-        # SMB
-        elif metadata.dst_port in [137, 139, 445]:
-            metadata.app_protocol = "SMB"
-
-        # RDP
-        elif metadata.dst_port == 3389:
-            metadata.app_protocol = "RDP"
+    @staticmethod
+    def _detect_protocol_from_payload(payload: bytes) -> Optional[str]:
+        """Detect application protocol from payload signatures."""
+        if len(payload) < 3:
+            return None
+        # HTTP request methods
+        if payload[:4] in (b'GET ', b'POST', b'PUT ', b'HEAD', b'DELE'):
+            return "HTTP"
+        if payload[:8] == b'HTTP/1.' or payload[:8] == b'HTTP/2.':
+            return "HTTP"
+        # TLS ClientHello (record type 0x16, version 0x03xx)
+        if payload[0:1] == b'\x16' and payload[1:2] == b'\x03':
+            return "HTTPS"
+        # SSH banner
+        if payload[:4] == b'SSH-':
+            return "SSH"
+        # SMTP greeting
+        if payload[:4] == b'220 ' or payload[:5] == b'EHLO ' or payload[:5] == b'HELO ':
+            return "SMTP"
+        # FTP greeting / commands
+        if payload[:4] in (b'220-', b'USER', b'PASS', b'QUIT'):
+            return "FTP"
+        # SMB (NetBIOS Session Service header + SMB magic)
+        if len(payload) > 8 and payload[4:8] == b'\xffSMB':
+            return "SMB"
+        # SMB2
+        if len(payload) > 8 and payload[4:8] == b'\xfeSMB':
+            return "SMB"
+        # DNS over TCP (length-prefixed, then standard DNS header)
+        if len(payload) > 14 and payload[2:4] in (b'\x01\x00', b'\x00\x00', b'\x81\x80'):
+            return "DNS"
+        # RDP / TPKT header (version 3)
+        if payload[0:1] == b'\x03' and payload[1:2] == b'\x00':
+            return "RDP"
+        return None
 
     def _extract_tcp_flags(self, flags: int) -> str:
         """Convert TCP flags to readable string."""
@@ -202,14 +231,16 @@ class PacketCapture:
 
     @staticmethod
     def _calculate_entropy(data: bytes) -> float:
-        """Calculate Shannon entropy of packet payload."""
+        """Calculate Shannon entropy of packet payload (bits per byte)."""
         if not data:
             return 0.0
 
+        import math
+        length = len(data)
         entropy = 0.0
         for i in range(256):
-            freq = data.count(i) / len(data)
+            freq = data.count(i) / length
             if freq > 0:
-                entropy -= freq * (freq ** 0.5)
+                entropy -= freq * math.log2(freq)
 
         return entropy

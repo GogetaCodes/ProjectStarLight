@@ -84,12 +84,13 @@ class ModelTrainingPipeline:
         df = df.dropna()
         df = df[df != 'Infinity'].replace('Infinity', np.nan).dropna()
 
-        # Remove non-numeric columns
-        df = df.select_dtypes(include=[np.number])
+        # Extract labels BEFORE dropping non-numeric columns
+        label_col = ' Label' if ' Label' in df.columns else 'Label'
+        if label_col not in df.columns:
+            raise ValueError(f"Label column '{label_col}' not found in dataset. "
+                           f"Available columns: {list(df.columns[:10])}...")
 
         # Label mapping (simplify to 10 classes)
-        label_col = ' Label' if ' Label' in df.columns else 'Label'
-
         label_map = {
             'BENIGN': 0,
             'Infiltration': 1,  # Reconnaissance
@@ -109,7 +110,9 @@ class ModelTrainingPipeline:
 
         df['threat_class'] = df[label_col].map(label_map).fillna(0).astype(int)
 
-        X = df.drop([label_col, 'threat_class'], axis=1, errors='ignore').values
+        # Now drop label columns and keep only numeric features
+        X = df.drop([label_col, 'threat_class'], axis=1, errors='ignore')
+        X = X.select_dtypes(include=[np.number]).values
         y = df['threat_class'].values
 
         logger.info(f"Loaded {len(X)} samples, {X.shape[1]} features")

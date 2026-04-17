@@ -18,13 +18,10 @@ class Settings(BaseSettings):
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8000"))
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
-    API_KEY: str = os.getenv("API_KEY", "dev_key_insecure_change_in_production")
+    API_KEY: str = os.getenv("API_KEY", "")  # REQUIRED — must be set via environment
 
-    # Database
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "postgresql://firewall_user:firewall_password@localhost:5432/aifirewall"
-    )
+    # Database — no hardcoded credentials; must be provided via environment
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
     # InfluxDB (time-series metrics)
     INFLUX_URL: str = os.getenv("INFLUX_URL", "http://localhost:8086")
@@ -32,10 +29,10 @@ class Settings(BaseSettings):
     INFLUX_BUCKET: str = os.getenv("INFLUX_BUCKET", "aifirewall_metrics")
     INFLUX_TOKEN: str = os.getenv("INFLUX_TOKEN", "")
 
-    # Redis
+    # Redis — no hardcoded credentials; must be provided via environment
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
-    REDIS_PASSWORD: str = os.getenv("REDIS_PASSWORD", "redis_password")
+    REDIS_PASSWORD: str = os.getenv("REDIS_PASSWORD", "")
     REDIS_DB: int = int(os.getenv("REDIS_DB", "0"))
 
     # GPU Configuration
@@ -175,6 +172,27 @@ class GPUManager:
 
 # Global GPU manager instance
 gpu_manager = GPUManager()
+
+
+def validate_required_settings() -> None:
+    """Validate that all security-critical settings are provided via environment.
+    Raises RuntimeError on startup if any required secret is missing or default."""
+    errors = []
+    if not settings.API_KEY:
+        errors.append("API_KEY must be set via environment variable")
+    if len(settings.API_KEY) < 32:
+        errors.append("API_KEY must be at least 32 characters")
+    if not settings.DATABASE_URL:
+        errors.append("DATABASE_URL must be set via environment variable")
+    if not settings.REDIS_PASSWORD:
+        errors.append("REDIS_PASSWORD must be set via environment variable")
+    if errors:
+        for e in errors:
+            logger.error(f"Configuration error: {e}")
+        raise RuntimeError(
+            "Missing required configuration. Set the following env vars: "
+            + ", ".join(errors)
+        )
 
 
 def get_settings() -> Settings:

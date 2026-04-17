@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel, Field
 from typing import Dict, List, Optional
 import logging
+import threading
 from datetime import datetime
 
 from ml.model_manager import MLModelManager
@@ -13,16 +14,20 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/ml", tags=["ml-models"])
 
-# Global model manager (initialize once on startup)
+# Global model manager (initialize once on startup, thread-safe)
 _model_manager: Optional[MLModelManager] = None
+_model_manager_lock = threading.Lock()
 
 
 def get_model_manager() -> MLModelManager:
-    """Get or create global model manager."""
+    """Get or create global model manager (double-checked locking)."""
     global _model_manager
     if _model_manager is None:
-        _model_manager = MLModelManager()
-        _model_manager.load_models()
+        with _model_manager_lock:
+            if _model_manager is None:
+                mgr = MLModelManager()
+                mgr.load_models()
+                _model_manager = mgr
     return _model_manager
 
 
@@ -116,10 +121,10 @@ async def score_network_flow(
         )
 
     except Exception as e:
-        logger.error(f"Error scoring flow: {e}")
+        logger.error(f"Error scoring flow: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            detail="Internal error during flow scoring"
         )
 
 
@@ -144,11 +149,14 @@ async def get_model_status(api_key: str = Depends(get_api_key)) -> Dict:
         }
 
     except Exception as e:
-        logger.error(f"Error getting model status: {e}")
+        logger.error(f"Error getting model status: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            detail="Internal error retrieving model status"
         )
+
+
+MAX_BATCH_SIZE = 100  # Prevent OOM from unbounded batch requests
 
 
 @router.post("/analyze-batch", response_model=List[ThreatScoreResponse])
@@ -158,7 +166,14 @@ async def analyze_flow_batch(
 ) -> List[ThreatScoreResponse]:
     """
     Batch analyze multiple flows for improved throughput.
+    Maximum batch size: 100 flows per request.
     """
+    if len(flows) > MAX_BATCH_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Batch size {len(flows)} exceeds maximum of {MAX_BATCH_SIZE}"
+        )
+
     manager = get_model_manager()
 
     try:
@@ -193,10 +208,10 @@ async def analyze_flow_batch(
         return results
 
     except Exception as e:
-        logger.error(f"Error analyzing batch: {e}")
+        logger.error(f"Error analyzing batch: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            detail="Internal error during batch analysis"
         )
 
 

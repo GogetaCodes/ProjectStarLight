@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: aifirewall
       POSTGRES_USER: firewall_user
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-firewall_password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     ports:
       - "5432:5432"
     volumes:
@@ -26,7 +26,7 @@ services:
     environment:
       INFLUXDB_DB: aifirewall_metrics
       INFLUXDB_ADMIN_USER: admin
-      INFLUXDB_ADMIN_PASSWORD: ${INFLUX_PASSWORD:-influx_password}
+      INFLUXDB_ADMIN_PASSWORD: ${INFLUX_PASSWORD:?Set INFLUX_PASSWORD in .env}
       INFLUXDB_HTTP_AUTH_ENABLED: 'true'
     ports:
       - "8086:8086"
@@ -44,13 +44,13 @@ services:
   redis:
     image: redis:7-alpine
     container_name: ai-firewall-redis
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-redis_password}
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis_password}", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -66,7 +66,7 @@ services:
     environment:
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
       CAPTURE_INTERFACE: ${CAPTURE_INTERFACE:-eth0}
       GPU_ENABLED: ${GPU_ENABLED:-true}
       CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
@@ -100,15 +100,15 @@ services:
       - .env
       - threat_intel_secrets.env
     environment:
-      DATABASE_URL: postgresql://firewall_user:${DB_PASSWORD:-firewall_password}@postgres:5432/aifirewall
+      DATABASE_URL: postgresql://firewall_user:${DB_PASSWORD:?Set DB_PASSWORD in .env}@postgres:5432/aifirewall
       INFLUX_URL: http://influxdb:8086
       INFLUX_ORG: primary
       INFLUX_BUCKET: aifirewall_metrics
       INFLUX_TOKEN: ${INFLUX_TOKEN:-}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
-      API_KEY: ${API_KEY:-dev_key_insecure_change_in_production}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      API_KEY: ${API_KEY:?Set API_KEY in .env}
       GPU_ENABLED: ${GPU_ENABLED:-true}
       CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}

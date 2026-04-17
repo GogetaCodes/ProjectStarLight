@@ -33,13 +33,26 @@ async def verify_api_key_header(request: Request) -> str:
             detail="Missing X-API-Key header"
         )
 
-    # For Phase 1, perform basic check against configured key
-    # Phase 4 will upgrade to database-backed verification
+    # Reject trivially short keys (minimum 32 chars)
+    if len(api_key) < 32:
+        logger.warning(f"Rejected short API key from {request.client.host if request.client else 'unknown'}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key"
+        )
+
     from config import settings
+    if not settings.API_KEY:
+        logger.error("API_KEY not configured — rejecting all requests")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service not configured"
+        )
+
     expected_hash = hash_api_key(settings.API_KEY)
 
     if not verify_api_key(api_key, expected_hash):
-        logger.warning(f"Invalid API key attempt from {request.client.host}")
+        logger.warning(f"Invalid API key attempt from {request.client.host if request.client else 'unknown'}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key"
