@@ -1,0 +1,303 @@
+"""
+Anomaly Detection Engine - Isolation Forest + Autoencoder hybrid approach.
+Detects network flows exhibiting statistical deviations from baseline behavior.
+GPU-accelerated inference with configurable thresholds.
+"""
+import logging
+import numpy as np
+import torch
+import torch.nn as nn
+from typing import Dict, Tuple, Optional
+from sklearn.ensemble import IsolationForest
+from sklearn.preprocessing import StandardScaler
+import joblib
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+
+class AnomalyAutoencoder(nn.Module):
+    """
+    Deep autoencoder for unsupervised anomaly detection.
+    Learns to reconstruct normal flows; anomalies have high reconstruction error.
+    """
+
+    def __init__(self, input_dim: int = 20, latent_dim: int = 8, device: str = 'cpu'):
+        super().__init__()
+        self.device = device
+        self.input_dim = input_dim
+        self.latent_dim = latent_dim
+
+        # Encoder: 20 → 12 → 8 (compress features to latent space)
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim, 12),
+            nn.BatchNorm1d(12),
+            nn.ReLU(),
+            nn.Dropout(0.2),
+            nn.Linear(12, latent_dim)
+        )
+
+        # Decoder: 8 → 12 → 20 (reconstruct from latent)
+        self.decoder = nn.Sequential(
+            nn.Linear(latent_dim, 12),
+            nn.BatchNorm1d(12),
+            nn.ReLU(),
+            nn.Dropout(0.2),
+            nn.Linear(12, input_dim)
+        )
+
+    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Args:
+            x: Input features (batch_size, input_dim)
+
+        Returns:
+            decoded: Reconstructed output
+            latent: Latent representation for visualization
+        """
+        latent = self.encoder(x)
+        decoded = self.decoder(latent)
+        return decoded, latent
+
+    def anomaly_score(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Compute reconstruction error (anomaly score).
+        Higher error = more anomalous.
+        """
+        with torch.no_grad():
+            decoded, _ = self.forward(x)
+            # MSE per sample
+            mse = nn.functional.mse_loss(x, decoded, reduction='none').mean(dim=1)
+        return mse
+
+    def save(self, filepath: str):
+        """Save model weights."""
+        torch.save(self.state_dict(), filepath)
+        logger.info(f"Autoencoder saved to {filepath}")
+
+    @classmethod
+    def load(cls, filepath: str, device: str = 'cpu') -> 'AnomalyAutoencoder':
+        """Load model weights."""
+        model = cls(device=device)
+        model.load_state_dict(torch.load(filepath, map_location=device))
+        model = model.to(device)
+        model.eval()
+        logger.info(f"Autoencoder loaded from {filepath}")
+        return model
+
+
+class AnomalyDetectionEngine:
+    """
+    Hybrid anomaly detection using Isolation Forest (fast) + Autoencoder (accurate).
+    """
+
+    def __init__(self, device: str = 'cpu'):
+        self.device = device
+        self.isolation_forest: Optional[IsolationForest] = None
+        self.autoencoder: Optional[AnomalyAutoencoder] = None
+        self.scaler: Optional[StandardScaler] = None
+
+        # Thresholds
+        self.if_threshold = 0.5  # Isolation Forest anomaly threshold
+        self.ae_threshold = 0.05  # Autoencoder reconstruction error threshold
+        self.ensemble_threshold = 0.7  # Combined score threshold
+
+    def train(self, X_train: np.ndarray, epochs: int = 50, batch_size: int = 64,
+              learning_rate: float = 0.001, contamination: float = 0.05):
+        """
+        Train both Isolation Forest and Autoencoder on baseline traffic.
+
+        Args:
+            X_train: Training features (n_samples, 20)
+            epochs: Autoencoder training epochs
+            batch_size: Training batch size
+            learning_rate: Adam learning rate
+            contamination: Expected anomaly ratio (for IF)
+        """
+        logger.info(f"Training anomaly detector on {len(X_train)} samples")
+
+        # 1. Fit and save scaler
+        self.scaler = StandardScaler()
+        X_scaled = self.scaler.fit_transform(X_train)
+
+        # 2. Train Isolation Forest
+        logger.info("Training Isolation Forest...")
+        self.isolation_forest = IsolationForest(
+            n_estimators=100,
+            contamination=contamination,
+            random_state=42,
+            n_jobs=-1
+        )
+        self.isolation_forest.fit(X_scaled)
+
+        # Get IF decision scores for threshold calibration
+        if_scores = self.isolation_forest.decision_function(X_scaled)
+        if_probs = 1 / (1 + np.exp(-if_scores))
+        self.if_threshold = np.percentile(if_probs, 95)  # 95th percentile = anomaly
+        logger.info(f"Isolation Forest threshold set to {self.if_threshold:.4f}")
+
+        # 3. Train Autoencoder
+        logger.info("Training Autoencoder...")
+        self.autoencoder = AnomalyAutoencoder(
+            input_dim=X_scaled.shape[1],
+            latent_dim=8,
+            device=self.device
+        ).to(self.device)
+
+        optimizer = torch.optim.Adam(self.autoencoder.parameters(), lr=learning_rate)
+        criterion = nn.MSELoss()
+
+        X_train_tensor = torch.FloatTensor(X_scaled)
+        dataset = torch.utils.data.TensorDataset(X_train_tensor)
+        loader = torch.utils.data.DataLoader(
+            dataset, batch_size=batch_size, shuffle=True, pin_memory=True
+        )
+
+        for epoch in range(epochs):
+            total_loss = 0
+            for batch in loader:
+                X_batch = batch[0].to(self.device)
+
+                # Forward pass
+                decoded, _ = self.autoencoder(X_batch)
+                loss = criterion(X_batch, decoded)
+
+                # Backward pass
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+
+                total_loss += loss.item()
+
+            avg_loss = total_loss / len(loader)
+            if (epoch + 1) % 10 == 0:
+                logger.info(f"Epoch {epoch + 1}/{epochs}: Loss = {avg_loss:.6f}")
+
+        # Calibrate autoencoder threshold
+        with torch.no_grad():
+            X_tensor = torch.FloatTensor(X_scaled).to(self.device)
+            ae_errors = self.autoencoder.anomaly_score(X_tensor).cpu().numpy()
+            self.ae_threshold = np.percentile(ae_errors, 95)
+            logger.info(f"Autoencoder threshold set to {self.ae_threshold:.6f}")
+
+    def predict(self, X: np.ndarray) -> Dict:
+        """
+        Score flows as normal or anomalous using ensemble.
+
+        Args:
+            X: Feature matrix (n_samples, 20)
+
+        Returns:
+            {
+                'ensemble_score': 0.0-1.0,
+                'isolation_forest_score': 0.0-1.0,
+                'autoencoder_score': 0.0-1.0,
+                'is_anomalous': bool,
+                'confidence': 0.0-1.0,
+                'method': 'ensemble',
+                'timestamp': str
+            }
+        """
+        if self.scaler is None or self.isolation_forest is None or self.autoencoder is None:
+            raise RuntimeError("Model not trained. Call train() first.")
+
+        # Scale input
+        X_scaled = self.scaler.transform(X)
+
+        # Isolation Forest scoring
+        if_scores = self.isolation_forest.decision_function(X_scaled)
+        if_probs = 1 / (1 + np.exp(-if_scores))  # Convert to probabilities
+
+        # Autoencoder scoring
+        X_tensor = torch.FloatTensor(X_scaled).to(self.device)
+        ae_errors = self.autoencoder.anomaly_score(X_tensor).cpu().numpy()
+        ae_probs = np.clip(ae_errors / self.ae_threshold, 0, 1)  # Normalize
+
+        # Ensemble combination
+        ensemble_scores = 0.4 * if_probs + 0.6 * ae_probs
+        is_anomalous = ensemble_scores > self.ensemble_threshold
+
+        return {
+            'ensemble_score': float(ensemble_scores[0]),
+            'isolation_forest_score': float(if_probs[0]),
+            'autoencoder_score': float(ae_probs[0]),
+            'is_anomalous': bool(is_anomalous[0]),
+            'confidence': float(max(if_probs[0], ae_probs[0])),
+            'timestamp': datetime.utcnow().isoformat()
+        }
+
+    def predict_batch(self, X: np.ndarray) -> np.ndarray:
+        """Fast batch anomaly scoring (GPU accelerated)."""
+        X_scaled = self.scaler.transform(X)
+
+        # Vectorized scoring
+        if_scores = self.isolation_forest.decision_function(X_scaled)
+        if_probs = 1 / (1 + np.exp(-if_scores))
+
+        X_tensor = torch.FloatTensor(X_scaled).to(self.device)
+        ae_errors = self.autoencoder.anomaly_score(X_tensor).cpu().numpy()
+        ae_probs = np.clip(ae_errors / self.ae_threshold, 0, 1)
+
+        ensemble_scores = 0.4 * if_probs + 0.6 * ae_probs
+        return ensemble_scores
+
+    def save_models(self, model_dir: str):
+        """Save both models to disk."""
+        import os
+        os.makedirs(model_dir, exist_ok=True)
+
+        # Save Isolation Forest
+        if_path = os.path.join(model_dir, 'isolation_forest.pkl')
+        joblib.dump(self.isolation_forest, if_path)
+
+        # Save Autoencoder
+        ae_path = os.path.join(model_dir, 'autoencoder.pth')
+        self.autoencoder.save(ae_path)
+
+        # Save scaler
+        scaler_path = os.path.join(model_dir, 'scaler.pkl')
+        joblib.dump(self.scaler, scaler_path)
+
+        # Save thresholds
+        config = {
+            'if_threshold': self.if_threshold,
+            'ae_threshold': self.ae_threshold,
+            'ensemble_threshold': self.ensemble_threshold
+        }
+        import json
+        config_path = os.path.join(model_dir, 'anomaly_config.json')
+        with open(config_path, 'w') as f:
+            json.dump(config, f, indent=2)
+
+        logger.info(f"Anomaly detection models saved to {model_dir}")
+
+    @classmethod
+    def load_models(cls, model_dir: str, device: str = 'cpu') -> 'AnomalyDetectionEngine':
+        """Load trained models from disk."""
+        import os
+        import json
+
+        engine = cls(device=device)
+
+        # Load Isolation Forest
+        if_path = os.path.join(model_dir, 'isolation_forest.pkl')
+        engine.isolation_forest = joblib.load(if_path)
+
+        # Load Autoencoder
+        ae_path = os.path.join(model_dir, 'autoencoder.pth')
+        engine.autoencoder = AnomalyAutoencoder.load(ae_path, device=device)
+
+        # Load scaler
+        scaler_path = os.path.join(model_dir, 'scaler.pkl')
+        engine.scaler = joblib.load(scaler_path)
+
+        # Load thresholds
+        config_path = os.path.join(model_dir, 'anomaly_config.json')
+        with open(config_path, 'r') as f:
+            config = json.load(f)
+            engine.if_threshold = config['if_threshold']
+            engine.ae_threshold = config['ae_threshold']
+            engine.ensemble_threshold = config['ensemble_threshold']
+
+        logger.info(f"Anomaly detection models loaded from {model_dir}")
+        return engine

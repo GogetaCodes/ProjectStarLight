@@ -73,6 +73,18 @@ backend/ml/checkpoints/
 *.pkl
 *.joblib
 
+# Training Datasets (external, large)
+datasets/
+data/
+GeneratedLabelledFlows/
+MachineLearningCSV/
+UNSW-NB15/
+CICIDS2017/
+CSE-CIC-IDS2018/
+*.csv.gz
+*.pcap
+*.pcapng
+
 # Database backups
 *.sql
 *.dump
