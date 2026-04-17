@@ -20,6 +20,7 @@ from api import explainability_routes
 from api import signature_routes
 from api import flow_routes
 from api import threat_intel_routes
+from api import ml_routes
 from ml.explainability_engine import ExplainabilityEngine
 from ml.narrative_generator import NarrativeGenerator
 from signatures.engine import SignatureEngine
@@ -121,6 +122,9 @@ app.include_router(flow_routes.router)
 
 # Register threat intelligence routes
 app.include_router(threat_intel_routes.router)
+
+# Register ML model routes (scoring, embeddings)
+app.include_router(ml_routes.router)
 
 
 # ============================================================================
