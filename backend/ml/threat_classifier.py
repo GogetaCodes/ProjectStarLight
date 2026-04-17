@@ -11,6 +11,7 @@ from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import classification_report, confusion_matrix, f1_score
 import joblib
 from datetime import datetime
+import shap
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,8 @@ class ThreatClassifier:
         self.model: Optional[xgb.Booster] = None
         self.scaler = None
         self.label_encoder = LabelEncoder()
+        self.explainer: Optional[shap.TreeExplainer] = None
+        self.background_data = None
 
     def train(self, X_train: np.ndarray, y_train: np.ndarray,
               X_val: Optional[np.ndarray] = None,
@@ -117,6 +120,16 @@ class ThreatClassifier:
 
         logger.info("Training complete")
         self._log_feature_importance()
+
+        # Initialize SHAP explainer with random background samples
+        try:
+            # Use 100 background samples for efficiency
+            background_indices = np.random.choice(len(X_train), min(100, len(X_train)), replace=False)
+            self.background_data = X_train[background_indices]
+            self.explainer = shap.TreeExplainer(self.model)
+            logger.info("SHAP TreeExplainer initialized with background data")
+        except Exception as e:
+            logger.warning(f"Failed to initialize SHAP explainer: {e}")
 
     def predict(self, X: np.ndarray) -> Dict:
         """
@@ -190,6 +203,132 @@ class ThreatClassifier:
             'top_features': top_features,
             'timestamp': datetime.utcnow().isoformat()
         }
+
+    def explain_prediction(self, X: np.ndarray) -> Dict:
+        """
+        Generate SHAP-based explanation for a single prediction.
+
+        Args:
+            X: Feature matrix (single sample, shape: (1, n_features))
+
+        Returns:
+            {
+                'predicted_class': 'RECONNAISSANCE',
+                'shap_values': [array of SHAP values per feature],
+                'base_value': float,
+                'feature_names': [list of 50 feature names],
+                'top_contributing_features': [
+                    {
+                        'feature': 'feature_name',
+                        'feature_value': float,
+                        'shap_value': float,
+                        'direction': 'increased' | 'decreased'
+                    },
+                    ...  # Top 10
+                ],
+                'explanation_text': 'Human-readable summary'
+            }
+        """
+        if self.model is None:
+            raise RuntimeError("Model not trained")
+
+        if self.explainer is None:
+            logger.warning("SHAP explainer not initialized; returning tree importance instead")
+            return self._fallback_explanation(X)
+
+        try:
+            # Compute SHAP values for the sample
+            shap_values = self.explainer.shap_values(X)
+
+            # For multi-class, shap_values is list of arrays (one per class)
+            predicted_class_id = int(self.predict_batch(X)[0])
+
+            if isinstance(shap_values, list):
+                shap_values_for_class = shap_values[predicted_class_id]
+            else:
+                shap_values_for_class = shap_values
+
+            # Get base value
+            base_value = float(self.explainer.expected_value)
+            if isinstance(base_value, list):
+                base_value = float(base_value[predicted_class_id])
+
+            # Sort by absolute SHAP value
+            abs_shap = np.abs(shap_values_for_class[0])
+            top_indices = np.argsort(-abs_shap)[:10]
+
+            top_contributing = []
+            for idx in top_indices:
+                if idx < len(self.FEATURE_NAMES):
+                    feature_name = self.FEATURE_NAMES[idx]
+                    shap_val = float(shap_values_for_class[0, idx])
+                    feature_val = float(X[0, idx])
+                    direction = "increased" if shap_val > 0 else "decreased"
+
+                    top_contributing.append({
+                        'feature': feature_name,
+                        'feature_value': feature_val,
+                        'shap_value': shap_val,
+                        'direction': direction
+                    })
+
+            # Get prediction
+            prediction = self.predict(X)
+
+            return {
+                'predicted_class': prediction['predicted_class'],
+                'confidence': prediction['confidence'],
+                'shap_values': shap_values_for_class[0].tolist(),
+                'base_value': base_value,
+                'feature_names': self.FEATURE_NAMES,
+                'top_contributing_features': top_contributing,
+                'explanation_text': self._generate_explanation_text(top_contributing, prediction['predicted_class']),
+                'timestamp': datetime.utcnow().isoformat()
+            }
+        except Exception as e:
+            logger.error(f"SHAP explanation failed: {e}")
+            return self._fallback_explanation(X)
+
+    def _fallback_explanation(self, X: np.ndarray) -> Dict:
+        """Fallback to tree importance when SHAP fails."""
+        prediction = self.predict(X)
+        top_features = self._get_feature_importance()[:10]
+
+        return {
+            'predicted_class': prediction['predicted_class'],
+            'confidence': prediction['confidence'],
+            'top_contributing_features': [
+                {
+                    'feature': fname,
+                    'feature_value': float(X[0, self.FEATURE_NAMES.index(fname)]) if fname in self.FEATURE_NAMES else 0,
+                    'importance': imp,
+                    'direction': 'importance_based'
+                }
+                for fname, imp in top_features
+            ],
+            'explanation_method': 'tree_importance_fallback',
+            'timestamp': datetime.utcnow().isoformat()
+        }
+
+    def _generate_explanation_text(self, top_contributing: List[Dict], threat_class: str) -> str:
+        """Generate human-readable explanation from top features."""
+        if not top_contributing:
+            return f"Predicted threat class: {threat_class}"
+
+        positive_features = [f for f in top_contributing if f['direction'] == 'increased']
+        negative_features = [f for f in top_contributing if f['direction'] == 'decreased']
+
+        text_parts = [f"Classification: {threat_class}."]
+
+        if positive_features:
+            feature_list = ", ".join([f['feature'] for f in positive_features[:3]])
+            text_parts.append(f"Indicators supporting this classification: {feature_list}.")
+
+        if negative_features:
+            feature_list = ", ".join([f['feature'] for f in negative_features[:2]])
+            text_parts.append(f"Mitigating factors: {feature_list}.")
+
+        return " ".join(text_parts)
 
     def predict_batch(self, X: np.ndarray) -> np.ndarray:
         """Fast batch prediction."""
@@ -279,4 +418,12 @@ class ThreatClassifier:
         classifier = cls(gpu_id=gpu_id)
         classifier.model = xgb.Booster(model_file=model_path)
         logger.info(f"Model loaded from {model_path}")
+
+        # Initialize SHAP explainer on load
+        try:
+            classifier.explainer = shap.TreeExplainer(classifier.model)
+            logger.info("SHAP TreeExplainer initialized for loaded model")
+        except Exception as e:
+            logger.warning(f"Failed to initialize SHAP explainer for loaded model: {e}")
+
         return classifier

@@ -16,6 +16,9 @@ from config import settings, gpu_manager
 from utils.gpu_monitor import get_gpu_monitor, shutdown_gpu_monitor
 from utils.audit_logging import log_api_call, log_audit_event
 from api.auth import verify_api_key_header
+from api import explainability_routes
+from ml.explainability_engine import ExplainabilityEngine
+from ml.narrative_generator import NarrativeGenerator
 
 # Configure logging
 logging.basicConfig(
@@ -23,6 +26,17 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+# ============================================================================
+# Phase 3: Explainability Engine and Narrative Generator
+# ============================================================================
+
+# Initialize singletons for explainability and narrative generation
+explainability_engine = ExplainabilityEngine()
+narrative_generator = NarrativeGenerator()
+
+# Will be populated when models are loaded
+_models_loaded = False
 
 
 # ============================================================================
@@ -78,6 +92,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ============================================================================
+# Register API Routes (Phase 3+)
+# ============================================================================
+
+# Register explainability routes
+app.include_router(explainability_routes.router)
+explainability_routes.set_explainability_engine(explainability_engine)
 
 
 # ============================================================================

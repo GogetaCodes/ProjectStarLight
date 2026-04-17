@@ -49,6 +49,7 @@ class ThreatAlert(Base):
     detection_engine = Column(String(50))  # ML, Signature, Custom Rule
     description = Column(Text)
     raw_metadata = Column(JSON)
+    explainability_metadata = Column(JSON, nullable=True)  # Phase 3: SHAP, attention, behavioral
 
     # Response tracking
     response_action = Column(String(50))  # BLOCKED, ALERTED, MONITORED, QUARANTINED
@@ -57,6 +58,7 @@ class ThreatAlert(Base):
 
     def __repr__(self):
         return f"<ThreatAlert {self.threat_type} {self.src_ip}-{self.dst_ip} {self.severity}>"
+
 
 
 class CustomRule(Base):
@@ -186,3 +188,28 @@ class MLModelMetadata(Base):
 
     def __repr__(self):
         return f"<MLModelMetadata {self.model_name} v{self.version}>"
+
+
+class ExplainabilityCache(Base):
+    """Cache for threat explanation data (Phase 3+)."""
+
+    __tablename__ = "explainability_cache"
+
+    id = Column(Integer, primary_key=True)
+    flow_key = Column(String(255), unique=True, index=True)
+    threat_alert_id = Column(Integer, ForeignKey("threat_alerts.id"))
+    timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+
+    # Explainability components (JSON)
+    classifier_shap_values = Column(JSON)  # SHAP values and feature importance
+    attention_heatmap = Column(JSON)  # Payload analyzer attention weights
+    behavioral_factors = Column(JSON)  # Behavioral risk breakdown
+    anomaly_details = Column(JSON)  # Anomaly detector ensemble score
+
+    # Cache management
+    cached_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime, index=True)  # TTL: 7 days by default
+
+    def __repr__(self):
+        return f"<ExplainabilityCache {self.flow_key}>"
+
