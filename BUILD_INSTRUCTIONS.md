@@ -41,6 +41,177 @@ docker run --rm --gpus all nvidia/cuda:12.2-base nvidia-smi
 
 ---
 
+## Building on Windows with WSL
+
+The AI Firewall stack requires Linux kernel features (raw sockets, eBPF, `libpcap`) that are not natively available on Windows. The recommended approach is **WSL2 (Windows Subsystem for Linux 2)** combined with **Docker Desktop** configured to use the WSL2 backend.
+
+### Prerequisites
+
+| Requirement | Version | Notes |
+|-------------|---------|-------|
+| Windows 10 | 21H2+ (Build 19044+) | or Windows 11 |
+| WSL2 kernel | 5.15+ | Updated via `wsl --update` |
+| Docker Desktop | 4.20+ | WSL2 backend enabled |
+| NVIDIA Driver (GPU) | 545+ | Windows-side only — do NOT install in WSL |
+| Git for Windows | 2.30+ | Optional; Git inside WSL is preferred |
+
+> **Note:** Do not install the NVIDIA CUDA toolkit inside WSL manually. Docker Desktop with the NVIDIA Container Toolkit handles GPU passthrough automatically once the Windows driver is installed.
+
+---
+
+### Step 1 (Windows): Install and Configure WSL2
+
+Open **PowerShell as Administrator**:
+
+```powershell
+# Install WSL2 with Ubuntu 22.04 (recommended distro)
+wsl --install --distribution Ubuntu-22.04
+
+# If WSL was already installed, ensure it is on version 2
+wsl --set-default-version 2
+wsl --set-version Ubuntu-22.04 2
+
+# Update the WSL2 kernel to the latest version
+wsl --update
+
+# Verify WSL version
+wsl --list --verbose
+# Expect: Ubuntu-22.04  Running  2
+```
+
+After installation, launch Ubuntu from the Start menu and complete the initial user setup (username + password).
+
+---
+
+### Step 2 (Windows): Install Docker Desktop with WSL2 Backend
+
+1. Download Docker Desktop from [https://www.docker.com/products/docker-desktop/](https://www.docker.com/products/docker-desktop/)
+2. During installation, ensure **"Use WSL 2 instead of Hyper-V"** is selected.
+3. After installation, open Docker Desktop → **Settings → Resources → WSL Integration** and enable it for your `Ubuntu-22.04` distro.
+4. Apply & Restart.
+
+Verify inside WSL:
+
+```bash
+# Open your WSL terminal (Ubuntu-22.04)
+docker --version
+docker compose version
+# Both commands should work without sudo
+```
+
+If `docker` is not found, add your WSL user to the `docker` group:
+
+```bash
+sudo usermod -aG docker $USER
+# Restart the WSL session: exit, then reopen
+```
+
+---
+
+### Step 3 (Windows + GPU): Enable NVIDIA GPU Passthrough
+
+This only applies if you have an NVIDIA GPU and want `GPU_ENABLED=true`.
+
+1. Install the latest **NVIDIA Game Ready or Studio Driver** on Windows (not inside WSL).
+2. Confirm the Windows driver exposes the WSL2 bridge:
+   ```powershell
+   # In PowerShell
+   nvidia-smi
+   # Should report your GPU
+   ```
+3. Inside WSL, install the NVIDIA Container Toolkit:
+   ```bash
+   # Inside Ubuntu-22.04 WSL terminal
+   distribution=$(. /etc/os-release; echo $ID$VERSION_ID)
+   curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
+     | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+   curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+     | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+     | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+   sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+   ```
+4. Restart Docker Desktop, then validate:
+   ```bash
+   # Inside WSL
+   docker run --rm --gpus all nvidia/cuda:12.2-base nvidia-smi
+   # Expect: GPU listed with driver version
+   ```
+
+---
+
+### Step 4 (WSL): Clone the Repository
+
+All subsequent build steps run **inside the WSL terminal**, not in PowerShell.
+
+```bash
+# Inside Ubuntu-22.04 WSL terminal
+# Clone into the Linux filesystem (NOT /mnt/c/) for best performance
+cd ~
+git clone <repo-url> ai-firewall
+cd ai-firewall
+
+# Copy and edit environment file
+cp .env.example .env
+nano .env
+```
+
+> **Performance warning:** Do not clone into `/mnt/c/` (Windows filesystem). WSL2 I/O across the 9P filesystem boundary is slow and can cause Docker bind-mount issues. Use the native Linux filesystem (e.g., `~/ai-firewall`).
+
+---
+
+### Step 5 (WSL): Find the Correct Capture Interface
+
+WSL2 creates a virtual network adapter. The interface name visible inside WSL is typically `eth0`.
+
+```bash
+# Inside WSL — list interfaces
+ip link show
+
+# Find the default route interface
+ip route | grep default
+# Example output: default via 172.28.240.1 dev eth0 ...
+# → use eth0 in .env
+```
+
+Set `CAPTURE_INTERFACE=eth0` (or whichever interface appears above) in your `.env` file.
+
+> **Note:** In WSL2, `eth0` bridges to the Windows vEthernet adapter. Packet capture here captures traffic to/from the WSL2 environment. To capture Windows host traffic, consider running the stack in a Linux VM with a mirrored/SPAN interface instead.
+
+---
+
+### Step 6 (WSL): Build and Run
+
+Follow the standard build steps from the [Build Process](#build-process) section below, running all commands inside the WSL terminal:
+
+```bash
+# Build all services
+docker compose build --progress=plain
+
+# Start services
+docker compose up -d
+
+# Verify
+docker compose ps
+curl http://localhost:8000/health
+```
+
+The frontend will be accessible from your Windows browser at `http://localhost:3000`.
+
+---
+
+### WSL-Specific Troubleshooting
+
+| Symptom | Cause | Resolution |
+|---------|-------|-----------|
+| `docker: command not found` in WSL | Docker Desktop WSL integration not enabled | Settings → Resources → WSL Integration → enable Ubuntu-22.04 |
+| 0 packets captured | Capture interface wrong or missing privileges | Verify `CAPTURE_INTERFACE` with `ip link show`; containers need `NET_ADMIN` capability (already set in `docker-compose.yml`) |
+| GPU not visible inside container | Windows driver too old or Container Toolkit missing | Update Windows NVIDIA driver; reinstall `nvidia-container-toolkit` in WSL |
+| Very slow build / disk I/O | Repo cloned on `/mnt/c/` | Move repo to `~/` (Linux filesystem) |
+| Port already in use | Windows app using port 8000/3000 | Change port mapping in `docker-compose.yml` or stop the conflicting Windows app |
+| `WSL 2 requires an update` error | WSL kernel outdated | Run `wsl --update` in PowerShell as Administrator |
+
+---
+
 ## Build Process
 
 ### Step 1: Environment Setup

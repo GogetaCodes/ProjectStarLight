@@ -1,4 +1,4 @@
-FROM nvidia/cuda:12.2-runtime-ubuntu22.04
+FROM nvidia/cuda:12.2.0-runtime-ubuntu22.04
 
 WORKDIR /app
 
@@ -6,6 +6,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     python3.11 \
     python3.11-venv \
+    python3.11-dev \
     python3-pip \
     libpcap-dev \
     build-essential \
@@ -20,8 +21,8 @@ RUN update-alternatives --install /usr/bin/python python /usr/bin/python3.11 1
 # Copy requirements
 COPY backend/requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies (--break-system-packages needed for PEP 668 on Ubuntu 22.04)
+RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
 
 # Copy backend source
 COPY backend/ .

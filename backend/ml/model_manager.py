@@ -16,6 +16,7 @@ from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
 from .payload_analyzer import PayloadAnalysisEngine
 from .behavioral_analyzer import BehavioralAnalyzer
+from ..signatures.engine import SignatureEngine
 from ..config import gpu_manager, settings
 
 logger = logging.getLogger(__name__)
@@ -36,13 +37,15 @@ class MLModelManager:
         self.threat_classifier: Optional[ThreatClassifier] = None
         self.payload_analyzer: Optional[PayloadAnalysisEngine] = None
         self.behavioral_analyzer: Optional[BehavioralAnalyzer] = None
+        self.signature_engine: Optional[SignatureEngine] = None  # Phase 4
 
         # Performance metrics
         self.inference_times = {
             'anomaly': [],
             'classifier': [],
             'payload': [],
-            'behavioral': []
+            'behavioral': [],
+            'signature': []  # Phase 4
         }
 
         # Device info
@@ -100,6 +103,11 @@ class MLModelManager:
             self.behavioral_analyzer = BehavioralAnalyzer()
             logger.info("✓ Behavioral analyzer initialized")
 
+            # Initialize Signature Engine (Phase 4)
+            if settings.SIGNATURE_ENGINE_ENABLED:
+                self.signature_engine = SignatureEngine()
+                logger.info("✓ Signature engine initialized")
+
             return True
 
         except Exception as e:
@@ -154,7 +162,7 @@ class MLModelManager:
         flow_features = self._extract_flow_features(flow_dict)
 
         # Parallel inference (if multiple models available)
-        with ThreadPoolExecutor(max_workers=4) as executor:
+        with ThreadPoolExecutor(max_workers=5) as executor:  # Increased to 5 for signature engine
             futures = {}
 
             if self.anomaly_detector:
@@ -175,6 +183,11 @@ class MLModelManager:
             if self.behavioral_analyzer:
                 futures['behavioral'] = executor.submit(
                     self._score_behavioral, flow_dict
+                )
+
+            if self.signature_engine:  # Phase 4: Signature detection
+                futures['signature'] = executor.submit(
+                    self._score_signature, flow_dict
                 )
 
             # Collect results
@@ -309,32 +322,68 @@ class MLModelManager:
             logger.error(f"Behavioral scoring error: {e}")
             return None
 
+    def _score_signature(self, flow_dict: Dict) -> Optional[Dict]:
+        """Score via signature detection engine (Phase 4)."""
+        if not self.signature_engine:
+            return None
+
+        start = time.time()
+        try:
+            result = self.signature_engine.score_signature(flow_dict)
+            inference_time = (time.time() - start) * 1000
+
+            self.inference_times['signature'].append(inference_time)
+
+            return {
+                'scores': {
+                    'signature_score': result['signature_score'],
+                    'matched_rules_count': result['matched_rules_count'],
+                    'matched_rules': result['matched_rules'],
+                    'highest_severity': result['highest_severity']
+                },
+                'time_ms': inference_time
+            }
+        except Exception as e:
+            logger.error(f"Signature scoring error: {e}")
+            return None
+
     def _ensemble_threat_score(self, scores: Dict) -> float:
         """
         Combine model scores into single threat score (0-1).
+        Updated weights (Phase 4):
+        - Anomaly: 15%
+        - Classifier: 35%
+        - Payload: 20%
+        - Behavioral: 15%
+        - Signature: 15% (NEW)
         """
         weighted_scores = []
 
         if scores.get('anomaly') and scores['anomaly'].get('ensemble_score'):
             weighted_scores.append(
-                (scores['anomaly']['ensemble_score'], 0.2)  # 20% weight
+                (scores['anomaly']['ensemble_score'], 0.15)  # 15% weight (reduced from 20%)
             )
 
         if scores.get('classification') and scores['classification'].get('confidence'):
             # Convert from threat classification confidence to threat score
             # Higher confidence in threat = higher threat score
             weighted_scores.append(
-                (scores['classification']['confidence'], 0.4)  # 40% weight
+                (scores['classification']['confidence'], 0.35)  # 35% weight (increased from 40%)
             )
 
         if scores.get('payload') and scores['payload'].get('malicious_probability'):
             weighted_scores.append(
-                (scores['payload']['malicious_probability'], 0.25)  # 25% weight
+                (scores['payload']['malicious_probability'], 0.20)  # 20% weight (reduced from 25%)
             )
 
         if scores.get('behavioral') and scores['behavioral'].get('overall_risk'):
             weighted_scores.append(
-                (scores['behavioral']['overall_risk'], 0.15)  # 15% weight
+                (scores['behavioral']['overall_risk'], 0.15)  # 15% weight (unchanged)
+            )
+
+        if scores.get('signature') and scores['signature'].get('signature_score') is not None:
+            weighted_scores.append(
+                (scores['signature']['signature_score'], 0.15)  # 15% weight (NEW)
             )
 
         if not weighted_scores:
@@ -376,13 +425,15 @@ class MLModelManager:
                 'anomaly_detector': bool(self.anomaly_detector),
                 'threat_classifier': bool(self.threat_classifier),
                 'payload_analyzer': bool(self.payload_analyzer),
-                'behavioral_analyzer': bool(self.behavioral_analyzer)
+                'behavioral_analyzer': bool(self.behavioral_analyzer),
+                'signature_engine': bool(self.signature_engine)  # Phase 4
             },
             'inference_latencies_ms': {
                 'anomaly': self._avg_inference_time('anomaly'),
                 'classifier': self._avg_inference_time('classifier'),
                 'payload': self._avg_inference_time('payload'),
-                'behavioral': self._avg_inference_time('behavioral')
+                'behavioral': self._avg_inference_time('behavioral'),
+                'signature': self._avg_inference_time('signature')  # Phase 4
             },
             'gpu_device': gpu_manager.get_device(),
             'gpu_info': gpu_manager.get_status()

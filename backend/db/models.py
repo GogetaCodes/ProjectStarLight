@@ -213,3 +213,24 @@ class ExplainabilityCache(Base):
     def __repr__(self):
         return f"<ExplainabilityCache {self.flow_key}>"
 
+
+class YaraRule(Base):
+    """YARA pattern rules for binary/payload analysis (Phase 4+)."""
+
+    __tablename__ = "yara_rules"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(255), unique=True, index=True)
+    description = Column(Text)
+    rule_content = Column(Text)  # Raw YARA rule syntax
+    enabled = Column(Boolean, default=True, index=True)
+    compiled_at = Column(DateTime, default=datetime.utcnow)
+    matched_count = Column(Integer, default=0)
+    false_positive_count = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    created_by = Column(String(255))
+
+    def __repr__(self):
+        return f"<YaraRule {self.name}>"
+
+

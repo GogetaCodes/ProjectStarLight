@@ -57,6 +57,14 @@ class Settings(BaseSettings):
     MAX_FLOWS_TRACKED: int = 10000
     FLOW_TIMEOUT: int = 300  # seconds
 
+    # Signature Detection Engine (Phase 4)
+    SIGNATURE_ENGINE_ENABLED: bool = os.getenv("SIGNATURE_ENGINE_ENABLED", "true").lower() == "true"
+    SIGNATURE_CACHE_SIZE: int = int(os.getenv("SIGNATURE_CACHE_SIZE", "10000"))
+    SIGNATURE_DETECTION_TIMEOUT_MS: int = int(os.getenv("SIGNATURE_DETECTION_TIMEOUT_MS", "50"))
+    YARA_RULE_PATH: str = os.getenv("YARA_RULE_PATH", "backend/signatures/rules/yara")
+    SNORT_RULE_PATH: str = os.getenv("SNORT_RULE_PATH", "backend/signatures/rules/snort")
+    RULE_IMPORT_MAX_SIZE_MB: int = int(os.getenv("RULE_IMPORT_MAX_SIZE_MB", "10"))
+
     class Config:
         env_file = ".env"
 

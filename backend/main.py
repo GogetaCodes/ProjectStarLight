@@ -17,8 +17,10 @@ from utils.gpu_monitor import get_gpu_monitor, shutdown_gpu_monitor
 from utils.audit_logging import log_api_call, log_audit_event
 from api.auth import verify_api_key_header
 from api import explainability_routes
+from api import signature_routes
 from ml.explainability_engine import ExplainabilityEngine
 from ml.narrative_generator import NarrativeGenerator
+from signatures.engine import SignatureEngine
 
 # Configure logging
 logging.basicConfig(
@@ -34,6 +36,13 @@ logger = logging.getLogger(__name__)
 # Initialize singletons for explainability and narrative generation
 explainability_engine = ExplainabilityEngine()
 narrative_generator = NarrativeGenerator()
+
+# ============================================================================
+# Phase 4: Signature Detection Engine
+# ============================================================================
+
+# Initialize signature engine for rule-based threat detection
+signature_engine = SignatureEngine()
 
 # Will be populated when models are loaded
 _models_loaded = False
@@ -100,6 +109,10 @@ app.add_middleware(
 # Register explainability routes
 app.include_router(explainability_routes.router)
 explainability_routes.set_explainability_engine(explainability_engine)
+
+# Register signature detection routes (Phase 4+)
+app.include_router(signature_routes.router)
+signature_routes.set_signature_engine(signature_engine)
 
 
 # ============================================================================
