@@ -8,8 +8,8 @@ from pydantic import BaseModel
 from typing import Dict, List, Optional
 from datetime import datetime
 import numpy as np
-from ..ml.explainability_engine import ExplainabilityEngine
-from .auth import get_api_key
+from ml.explainability_engine import ExplainabilityEngine
+from api.auth import get_api_key
 
 logger = logging.getLogger(__name__)
 

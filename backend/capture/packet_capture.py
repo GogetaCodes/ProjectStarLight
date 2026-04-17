@@ -10,7 +10,6 @@ from dataclasses import dataclass, asdict
 from scapy.all import sniff, IP, IPv6, TCP, UDP, ICMP, DNS, DNSQR, Raw
 from scapy.layers.inet import IP
 from scapy.layers.l2 import Ether, ARP
-from scapy.layers.tls.record import TLSX509Cert
 
 logger = logging.getLogger(__name__)
 

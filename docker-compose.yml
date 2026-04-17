@@ -16,6 +16,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - firewall-net
 
   # InfluxDB for time-series metrics (traffic, alerts, performance)
   influxdb:
@@ -35,6 +37,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - firewall-net
 
   # Redis for message queues and caching
   redis:
@@ -50,6 +54,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - firewall-net
 
   # Packet capture service (separate from FastAPI)
   capture-service:

@@ -4,13 +4,16 @@ All security-relevant actions are logged.
 """
 import logging
 import json
+import os
 from datetime import datetime
 from typing import Dict, Any, Optional
 from pythonjsonlogger import jsonlogger
 
 # Configure JSON logging for audit trail
+_log_dir = os.environ.get("LOG_DIR", "/tmp/logs")
+os.makedirs(_log_dir, exist_ok=True)
 audit_logger = logging.getLogger("audit")
-audit_handler = logging.FileHandler("logs/audit.log")
+audit_handler = logging.FileHandler(os.path.join(_log_dir, "audit.log"))
 formatter = jsonlogger.JsonFormatter()
 audit_handler.setFormatter(formatter)
 audit_logger.addHandler(audit_handler)

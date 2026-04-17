@@ -15,7 +15,7 @@ import torch
 from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
 from .payload_analyzer import PayloadAnalysisEngine
-from ..config import gpu_manager
+from config import gpu_manager
 
 logger = logging.getLogger(__name__)
 

@@ -7,7 +7,7 @@ from typing import Dict, List, Optional
 import logging
 from datetime import datetime
 
-from ..ml.model_manager import MLModelManager
+from ml.model_manager import MLModelManager
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +194,7 @@ async def analyze_flow_batch(
 
 
 # Helper function - import from auth module
-from ..api.auth import verify_api_key_header
+from api.auth import verify_api_key_header
 async def get_api_key(request) -> str:
     """Verify API key for ML endpoints."""
     return await verify_api_key_header(request)

@@ -7,7 +7,7 @@ import hmac
 import logging
 from typing import Optional
 from fastapi import HTTPException, status, Request
-from fastapi.security import HTTPBearer, HTTPAuthCredential
+from fastapi.security import HTTPBearer
 
 logger = logging.getLogger(__name__)
 
@@ -46,3 +46,6 @@ async def verify_api_key_header(request: Request) -> str:
         )
 
     return api_key
+
+# Alias used by route modules as a FastAPI Depends() dependency
+get_api_key = verify_api_key_header

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel
 from typing import Dict, List, Optional
 from datetime import datetime
-from ..api.auth import get_api_key
+from api.auth import get_api_key
 
 logger = logging.getLogger(__name__)
 

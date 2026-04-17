@@ -9,23 +9,30 @@ RUN apt-get update && apt-get install -y \
     python3.11-dev \
     python3-pip \
     libpcap-dev \
+    libssl-dev \
     build-essential \
     git \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Set Python 3.11 as default
-RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 1
-RUN update-alternatives --install /usr/bin/python python /usr/bin/python3.11 1
+# Create and activate a virtual environment (avoids PEP 668 / externally-managed-environment)
+RUN python3.11 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Upgrade pip inside the venv
+RUN pip install --upgrade pip
 
 # Copy requirements
 COPY backend/requirements.txt .
 
-# Install Python dependencies (--break-system-packages needed for PEP 668 on Ubuntu 22.04)
-RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
+# Install Python dependencies
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend source
 COPY backend/ .
+
+# Create writable logs directory
+RUN mkdir -p /tmp/logs
 
 # Expose API port
 EXPOSE 8000

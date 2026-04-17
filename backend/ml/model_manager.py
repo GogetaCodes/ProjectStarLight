@@ -16,8 +16,8 @@ from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
 from .payload_analyzer import PayloadAnalysisEngine
 from .behavioral_analyzer import BehavioralAnalyzer
-from ..signatures.engine import SignatureEngine
-from ..config import gpu_manager, settings
+from signatures.engine import SignatureEngine
+from config import gpu_manager, settings
 
 logger = logging.getLogger(__name__)
 
