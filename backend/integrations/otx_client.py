@@ -8,11 +8,11 @@ import logging
 import time
 import asyncio
 import hashlib
+import threading
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
 
 import requests
 
@@ -79,42 +79,46 @@ class TTLCache:
         self._max_size = max_size
         self._hits = 0
         self._misses = 0
+        self._lock = threading.RLock()  # reentrant so get/set can be composed
 
     def get(self, key: str) -> Optional[Any]:
-        entry = self._cache.get(key)
-        if entry is None:
-            self._misses += 1
-            return None
-        value, expire = entry
-        if time.time() > expire:
-            del self._cache[key]
-            self._misses += 1
-            return None
-        self._hits += 1
-        return value
+        with self._lock:
+            entry = self._cache.get(key)
+            if entry is None:
+                self._misses += 1
+                return None
+            value, expire = entry
+            if time.time() > expire:
+                del self._cache[key]
+                self._misses += 1
+                return None
+            self._hits += 1
+            return value
 
     def set(self, key: str, value: Any) -> None:
-        if len(self._cache) >= self._max_size:
-            # Evict oldest entries
-            now = time.time()
-            expired = [k for k, (_, exp) in self._cache.items() if now > exp]
-            for k in expired:
-                del self._cache[k]
-            # If still full, evict 10%
+        with self._lock:
             if len(self._cache) >= self._max_size:
-                to_remove = list(self._cache.keys())[: self._max_size // 10]
-                for k in to_remove:
+                # Evict expired entries first
+                now = time.time()
+                expired = [k for k, (_, exp) in self._cache.items() if now > exp]
+                for k in expired:
                     del self._cache[k]
-        self._cache[key] = (value, time.time() + self._ttl)
+                # If still full, evict oldest 10%
+                if len(self._cache) >= self._max_size:
+                    to_remove = list(self._cache.keys())[: self._max_size // 10]
+                    for k in to_remove:
+                        del self._cache[k]
+            self._cache[key] = (value, time.time() + self._ttl)
 
     @property
     def stats(self) -> Dict[str, int]:
-        return {
-            "size": len(self._cache),
-            "hits": self._hits,
-            "misses": self._misses,
-            "hit_rate": round(self._hits / max(self._hits + self._misses, 1), 3),
-        }
+        with self._lock:
+            return {
+                "size": len(self._cache),
+                "hits": self._hits,
+                "misses": self._misses,
+                "hit_rate": round(self._hits / max(self._hits + self._misses, 1), 3),
+            }
 
 
 # ── OTX Client ─────────────────────────────────────────────────────────
@@ -138,6 +142,7 @@ class OTXClient:
             max_size=10000,
         )
         self._session: Optional[requests.Session] = None
+        self._session_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(
             max_workers=settings.OTX_MAX_CONCURRENT_REQUESTS,
             thread_name_prefix="otx",
@@ -153,13 +158,17 @@ class OTXClient:
 
     @property
     def session(self) -> requests.Session:
+        # Double-checked locking: avoid lock overhead on the hot path
         if self._session is None:
-            self._session = requests.Session()
-            self._session.headers.update({
-                "X-OTX-API-KEY": self.api_key,
-                "User-Agent": "AI-Firewall/1.0",
-                "Accept": "application/json",
-            })
+            with self._session_lock:
+                if self._session is None:
+                    s = requests.Session()
+                    s.headers.update({
+                        "X-OTX-API-KEY": self.api_key,
+                        "User-Agent": "AI-Firewall/1.0",
+                        "Accept": "application/json",
+                    })
+                    self._session = s
         return self._session
 
     def _api_get(self, endpoint: str) -> Optional[Dict[str, Any]]:

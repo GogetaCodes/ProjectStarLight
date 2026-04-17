@@ -135,3 +135,195 @@ async def get_ml_enrichment(
         dst_ip=dst_ip,
         timestamp=datetime.utcnow().isoformat(),
     )
+
+
+# ── Aggregated Stats & Dashboard Endpoints ─────────────────────────────
+
+# In-memory store for recently seen IPs (populated by ML pipeline on each scored flow)
+_seen_ips: List[Dict[str, Any]] = []
+_seen_ips_lock = None
+
+
+def _ip_lock():
+    import threading
+    global _seen_ips_lock
+    if _seen_ips_lock is None:
+        _seen_ips_lock = threading.Lock()
+    return _seen_ips_lock
+
+
+@router.post("/seen-ips/ingest")
+async def ingest_seen_ip(
+    src_ip: str = Query(...),
+    dst_ip: str = Query(...),
+    threat_score: float = Query(0.0),
+    threat_class: str = Query("BENIGN"),
+    api_key: str = Depends(get_api_key),
+):
+    """Record an IP pair observed in a scored flow for aggregated dashboard stats."""
+    record = {
+        "src_ip": src_ip,
+        "dst_ip": dst_ip,
+        "threat_score": threat_score,
+        "threat_class": threat_class,
+        "timestamp": datetime.utcnow().isoformat(),
+    }
+    lock = _ip_lock()
+    with lock:
+        _seen_ips.append(record)
+        if len(_seen_ips) > 10000:
+            del _seen_ips[:1000]
+    return {"status": "ok"}
+
+
+@router.get("/dashboard/summary")
+async def get_dashboard_summary(api_key: str = Depends(get_api_key)):
+    """
+    Aggregated threat intel summary for the dashboard overview panel.
+    Returns feed health, top threats, geo distribution, and cache performance.
+    """
+    client = get_otx_client()
+    status = client.get_status()
+
+    lock = _ip_lock()
+    with lock:
+        recent = list(_seen_ips[-500:])
+
+    # Aggregate threat class distribution
+    class_dist: Dict[str, int] = {}
+    country_dist: Dict[str, int] = {}
+    high_risk_ips: List[Dict] = []
+
+    for rec in recent:
+        cls = rec.get("threat_class", "BENIGN")
+        class_dist[cls] = class_dist.get(cls, 0) + 1
+
+    # Top threat score IPs (cached only — no new OTX calls here)
+    seen_src = list({r["src_ip"] for r in recent if r.get("threat_score", 0) > 0.5})[:20]
+    for ip in seen_src:
+        cached = client.cache.get(f"ip:{ip}")
+        if cached:
+            high_risk_ips.append({
+                "ip": ip,
+                "country": cached.country_code,
+                "pulse_count": cached.pulse_count,
+                "threat_score": cached.threat_score_normalized,
+                "is_known_attacker": cached.is_known_attacker,
+                "threat_types": cached.threat_types[:3],
+            })
+            country_dist[cached.country_code or "??"] = (
+                country_dist.get(cached.country_code or "??", 0) + 1
+            )
+
+    high_risk_ips.sort(key=lambda x: x["threat_score"], reverse=True)
+
+    return {
+        "otx_enabled": client.enabled,
+        "otx_server": client.server,
+        "feed_status": "active" if client.enabled else "disabled",
+        "cache": status.get("cache", {}),
+        "total_queries": status.get("total_queries", 0),
+        "total_errors": status.get("total_errors", 0),
+        "threat_class_distribution": class_dist,
+        "geo_distribution": country_dist,
+        "high_risk_ips": high_risk_ips[:10],
+        "total_flows_analyzed": len(_seen_ips),
+        "timestamp": datetime.utcnow().isoformat(),
+    }
+
+
+@router.get("/dashboard/ioc-trends")
+async def get_ioc_trends(
+    hours: int = Query(24, ge=1, le=168),
+    api_key: str = Depends(get_api_key),
+):
+    """
+    IOC trend data — threat class counts bucketed into hourly intervals
+    for the Threat Intel dashboard trend chart.
+    """
+    from datetime import timedelta
+    import collections
+
+    lock = _ip_lock()
+    with lock:
+        recent = list(_seen_ips)
+
+    now = datetime.utcnow()
+    cutoff = now - timedelta(hours=hours)
+
+    buckets: Dict[str, Dict[str, int]] = collections.defaultdict(lambda: collections.defaultdict(int))
+
+    for rec in recent:
+        try:
+            ts = datetime.fromisoformat(rec["timestamp"])
+        except (KeyError, ValueError):
+            continue
+        if ts < cutoff:
+            continue
+        # Bucket by hour
+        hour_key = ts.strftime("%Y-%m-%dT%H:00")
+        buckets[hour_key][rec.get("threat_class", "BENIGN")] += 1
+
+    # Build sorted time series
+    sorted_hours = sorted(buckets.keys())
+    trend = [{"hour": h, **buckets[h]} for h in sorted_hours]
+
+    return {
+        "hours": hours,
+        "trend": trend,
+        "timestamp": datetime.utcnow().isoformat(),
+    }
+
+
+@router.post("/bulk-lookup")
+async def bulk_ip_lookup(
+    ips: List[str],
+    api_key: str = Depends(get_api_key),
+):
+    """
+    Look up reputation for up to 20 IPs at once.
+    Returns cached results immediately; uncached IPs are queried asynchronously.
+    """
+    if len(ips) > 20:
+        raise HTTPException(status_code=400, detail="Maximum 20 IPs per request")
+
+    client = get_otx_client()
+    results = []
+
+    for ip in ips:
+        try:
+            rep = await client.get_ip_reputation_async(ip)
+            results.append(rep.to_dict())
+        except Exception as e:
+            results.append({"ip": ip, "error": str(e)})
+
+    return {"results": results, "timestamp": datetime.utcnow().isoformat()}
+
+
+@router.get("/feed-health")
+async def get_feed_health(api_key: str = Depends(get_api_key)):
+    """
+    Real-time health of all threat intelligence feeds with staleness indicators.
+    """
+    client = get_otx_client()
+    cache_stats = client.cache.stats
+
+    return {
+        "feeds": [
+            {
+                "name": "AlienVault OTX",
+                "enabled": client.enabled,
+                "status": "active" if client.enabled else "disabled",
+                "cache_size": cache_stats["size"],
+                "hit_rate": cache_stats["hit_rate"],
+                "total_queries": client._total_queries,
+                "total_errors": client._total_errors,
+                "error_rate": round(
+                    client._total_errors / max(client._total_queries, 1), 3
+                ),
+                "ttl_seconds": client.cache._ttl,
+                "server": client.server,
+            }
+        ],
+        "timestamp": datetime.utcnow().isoformat(),
+    }

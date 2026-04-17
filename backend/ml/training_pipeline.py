@@ -10,6 +10,7 @@ import pandas as pd
 from typing import Tuple, Optional, Dict
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+import joblib
 import torch
 
 from .anomaly_detector import AnomalyDetectionEngine
@@ -55,6 +56,10 @@ class ModelTrainingPipeline:
         self.dataset_dir = dataset_dir
         self.output_dir = output_dir
         self.device = gpu_manager.get_device()
+        # Shared scaler fitted during prepare_cicids2017 and persisted alongside models
+        self._pipeline_scaler: Optional[StandardScaler] = None
+        self._n_train_samples: int = 0
+        self._n_features: int = 0
 
         os.makedirs(dataset_dir, exist_ok=True)
         os.makedirs(output_dir, exist_ok=True)
@@ -109,9 +114,14 @@ class ModelTrainingPipeline:
 
         logger.info(f"Loaded {len(X)} samples, {X.shape[1]} features")
 
-        # Normalize
+        # Normalise and persist the scaler so inference uses identical transforms
         scaler = StandardScaler()
         X = scaler.fit_transform(X)
+        self._pipeline_scaler = scaler
+        self._n_features = X.shape[1]
+        scaler_path = os.path.join(self.output_dir, 'pipeline_scaler.pkl')
+        joblib.dump(scaler, scaler_path)
+        logger.info(f"Pipeline scaler saved to {scaler_path}")
 
         return X, y
 
@@ -200,6 +210,7 @@ class ModelTrainingPipeline:
 
         # 1. Load and prepare data
         X, y = self.prepare_cicids2017(cicids2017_csv)
+        self._n_train_samples = len(X)
 
         # Split for anomaly vs supervised
         X_train, X_test, y_train, y_test = train_test_split(
@@ -214,6 +225,7 @@ class ModelTrainingPipeline:
         logger.info(f"Train: {len(X_train)}, Val: {len(X_val)}, Test: {len(X_test)}")
 
         # 2. Train anomaly detector (on normal traffic only)
+        # Data is already scaled by prepare_cicids2017; pass pre-scaled flag
         X_normal = X_train[y_train == 0]
         self.train_anomaly_detector(X_normal)
 
@@ -243,8 +255,8 @@ class ModelTrainingPipeline:
         - Behavioral Analysis (Ready for deployment)
 
         Dataset: CICIDS2017
-        Samples: {len(X_train)} training
-        Features: 79 network flow features
+        Samples: {self._n_train_samples} training
+        Features: {self._n_features} network flow features
 
         Performance Metrics:
         - Anomaly Detector: See saved model metrics

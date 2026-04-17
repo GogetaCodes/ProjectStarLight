@@ -9,6 +9,8 @@ import {
   FileText,
   Settings,
   Shield,
+  Boxes,
+  Globe,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -18,6 +20,8 @@ const NAV_ITEMS = [
   { to: '/models', icon: Brain, label: 'ML Models' },
   { to: '/explain', icon: Search, label: 'Explainability' },
   { to: '/signatures', icon: FileText, label: 'Signatures' },
+  { to: '/embeddings', icon: Boxes, label: 'Embedding Projector' },
+  { to: '/threat-intel', icon: Globe, label: 'Threat Intel' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
 

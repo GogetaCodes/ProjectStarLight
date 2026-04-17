@@ -75,11 +75,18 @@ class AnomalyAutoencoder(nn.Module):
         torch.save(self.state_dict(), filepath)
         logger.info(f"Autoencoder saved to {filepath}")
 
+    def get_latent_embeddings(self, x: torch.Tensor) -> torch.Tensor:
+        """Return latent-space vectors for visualisation (no grad)."""
+        with torch.no_grad():
+            return self.encoder(x)
+
     @classmethod
     def load(cls, filepath: str, device: str = 'cpu') -> 'AnomalyAutoencoder':
-        """Load model weights."""
+        """Load model weights (weights_only=True prevents arbitrary code execution)."""
         model = cls(device=device)
-        model.load_state_dict(torch.load(filepath, map_location=device))
+        model.load_state_dict(
+            torch.load(filepath, map_location=device, weights_only=True)
+        )
         model = model.to(device)
         model.eval()
         logger.info(f"Autoencoder loaded from {filepath}")
@@ -204,14 +211,16 @@ class AnomalyDetectionEngine:
         # Scale input
         X_scaled = self.scaler.transform(X)
 
-        # Isolation Forest scoring
+        # Isolation Forest scoring — clamp exponent to prevent float overflow
         if_scores = self.isolation_forest.decision_function(X_scaled)
-        if_probs = 1 / (1 + np.exp(-if_scores))  # Convert to probabilities
+        if_scores_clamped = np.clip(if_scores, -500, 500)
+        if_probs = 1.0 / (1.0 + np.exp(-if_scores_clamped))
 
-        # Autoencoder scoring
+        # Autoencoder scoring — guard against ae_threshold == 0
         X_tensor = torch.FloatTensor(X_scaled).to(self.device)
         ae_errors = self.autoencoder.anomaly_score(X_tensor).cpu().numpy()
-        ae_probs = np.clip(ae_errors / self.ae_threshold, 0, 1)  # Normalize
+        denom = max(float(self.ae_threshold), 1e-9)
+        ae_probs = np.clip(ae_errors / denom, 0.0, 1.0)
 
         # Ensemble combination
         ensemble_scores = 0.4 * if_probs + 0.6 * ae_probs
@@ -230,16 +239,25 @@ class AnomalyDetectionEngine:
         """Fast batch anomaly scoring (GPU accelerated)."""
         X_scaled = self.scaler.transform(X)
 
-        # Vectorized scoring
+        # Vectorized scoring — clamp to prevent overflow
         if_scores = self.isolation_forest.decision_function(X_scaled)
-        if_probs = 1 / (1 + np.exp(-if_scores))
+        if_probs = 1.0 / (1.0 + np.exp(-np.clip(if_scores, -500, 500)))
 
         X_tensor = torch.FloatTensor(X_scaled).to(self.device)
         ae_errors = self.autoencoder.anomaly_score(X_tensor).cpu().numpy()
-        ae_probs = np.clip(ae_errors / self.ae_threshold, 0, 1)
+        denom = max(float(self.ae_threshold), 1e-9)
+        ae_probs = np.clip(ae_errors / denom, 0.0, 1.0)
 
         ensemble_scores = 0.4 * if_probs + 0.6 * ae_probs
         return ensemble_scores
+
+    def get_latent_embeddings(self, X: np.ndarray) -> np.ndarray:
+        """Return latent-space vectors for all rows of X (for visualisation)."""
+        if self.scaler is None or self.autoencoder is None:
+            raise RuntimeError("Model not trained.")
+        X_scaled = self.scaler.transform(X)
+        X_tensor = torch.FloatTensor(X_scaled).to(self.device)
+        return self.autoencoder.get_latent_embeddings(X_tensor).cpu().numpy()
 
     def save_models(self, model_dir: str):
         """Save both models to disk."""

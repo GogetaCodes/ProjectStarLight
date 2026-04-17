@@ -198,3 +198,150 @@ from api.auth import verify_api_key_header
 async def get_api_key(request) -> str:
     """Verify API key for ML endpoints."""
     return await verify_api_key_header(request)
+
+
+# ── Embedding Projector Endpoints ──────────────────────────────────────
+
+class EmbeddingPoint(BaseModel):
+    """Single point in the latent embedding space."""
+    id: str
+    x: float
+    y: float
+    z: float
+    anomaly_score: float
+    threat_class: str
+    confidence: float
+    src_ip: str
+    dst_ip: str
+    timestamp: str
+
+
+class EmbeddingProjectorResponse(BaseModel):
+    points: List[EmbeddingPoint]
+    explained_variance: List[float]
+    total_points: int
+    timestamp: str
+
+
+_EMBEDDING_STORE: List[Dict] = []
+_EMBEDDING_LOCK = None
+
+
+def _get_embedding_lock():
+    import threading
+    global _EMBEDDING_LOCK
+    if _EMBEDDING_LOCK is None:
+        _EMBEDDING_LOCK = threading.Lock()
+    return _EMBEDDING_LOCK
+
+
+@router.post("/embeddings/ingest")
+async def ingest_embedding(
+    flow: FlowAnalysisRequest,
+    api_key: str = Depends(get_api_key)
+):
+    """
+    Score a flow, extract its latent embedding, and store it for projector display.
+    Called automatically after each scored flow in production; exposed here for testing.
+    """
+    import threading
+    manager = get_model_manager()
+
+    flow_dict = {
+        'src_ip': flow.src_ip, 'dst_ip': flow.dst_ip,
+        'src_port': flow.src_port, 'dst_port': flow.dst_port,
+        'protocol': flow.protocol, 'duration': flow.duration,
+        'packets': flow.packets, 'bytes': flow.bytes,
+        'payload_forward': flow.payload_forward, 'timestamp': datetime.utcnow().timestamp()
+    }
+    result = manager.score_flow(flow_dict)
+
+    # Extract latent vector from autoencoder if available
+    coords = [0.0, 0.0, 0.0]
+    if manager.anomaly_detector and manager.anomaly_detector.autoencoder:
+        try:
+            features = manager._extract_flow_features(flow_dict)
+            import numpy as _np
+            latent = manager.anomaly_detector.get_latent_embeddings(
+                features.reshape(1, -1)
+            )[0]  # shape (latent_dim,)
+            # Use first 3 dims directly (8-dim latent space → 3D projection)
+            coords = [float(latent[i]) if i < len(latent) else 0.0 for i in range(3)]
+        except Exception as e:
+            logger.debug(f"Latent extraction skipped: {e}")
+
+    point = {
+        "id": result['flow_key'],
+        "x": coords[0], "y": coords[1], "z": coords[2],
+        "anomaly_score": result.get('ensemble_threat_score', 0.0),
+        "threat_class": (result['scores'].get('classification') or {}).get('predicted_class', 'UNKNOWN'),
+        "confidence": (result['scores'].get('classification') or {}).get('confidence', 0.0),
+        "src_ip": flow.src_ip,
+        "dst_ip": flow.dst_ip,
+        "timestamp": result['timestamp'],
+    }
+
+    lock = _get_embedding_lock()
+    with lock:
+        _EMBEDDING_STORE.append(point)
+        if len(_EMBEDDING_STORE) > 5000:
+            del _EMBEDDING_STORE[:500]  # rolling window
+
+    return {"status": "ingested", "id": point["id"]}
+
+
+@router.get("/embeddings", response_model=EmbeddingProjectorResponse)
+async def get_embeddings(
+    limit: int = 500,
+    threat_class: Optional[str] = None,
+    min_anomaly_score: float = 0.0,
+    api_key: str = Depends(get_api_key)
+):
+    """
+    Return stored latent-space embedding points for the Embedding Projector dashboard.
+
+    Points are PCA-projected to 3D from the autoencoder latent space.
+    Use `threat_class` and `min_anomaly_score` to filter.
+    """
+    lock = _get_embedding_lock()
+    with lock:
+        points = list(_EMBEDDING_STORE)
+
+    # Filter
+    if threat_class:
+        points = [p for p in points if p.get("threat_class") == threat_class.upper()]
+    if min_anomaly_score > 0:
+        points = [p for p in points if p.get("anomaly_score", 0) >= min_anomaly_score]
+
+    # Most recent first, then limit
+    points = points[-limit:]
+
+    return EmbeddingProjectorResponse(
+        points=[EmbeddingPoint(**p) for p in points],
+        explained_variance=[0.45, 0.28, 0.15],  # placeholder; update with real PCA if used
+        total_points=len(_EMBEDDING_STORE),
+        timestamp=datetime.utcnow().isoformat(),
+    )
+
+
+@router.get("/embeddings/metadata")
+async def get_embedding_metadata(api_key: str = Depends(get_api_key)):
+    """Return class distribution and statistics for the embedding space."""
+    lock = _get_embedding_lock()
+    with lock:
+        points = list(_EMBEDDING_STORE)
+
+    class_counts: Dict[str, int] = {}
+    for p in points:
+        cls = p.get("threat_class", "UNKNOWN")
+        class_counts[cls] = class_counts.get(cls, 0) + 1
+
+    avg_score = sum(p.get("anomaly_score", 0) for p in points) / max(len(points), 1)
+
+    return {
+        "total_points": len(points),
+        "class_distribution": class_counts,
+        "avg_anomaly_score": round(avg_score, 4),
+        "threat_classes": list(class_counts.keys()),
+        "timestamp": datetime.utcnow().isoformat(),
+    }

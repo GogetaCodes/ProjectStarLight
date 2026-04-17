@@ -323,4 +323,105 @@ export const fetchMLEnrichment = (src_ip: string, dst_ip: string) =>
     { params: { src_ip, dst_ip } },
   );
 
+// ── Embedding Projector ───────────────────────────────────────────────
+
+export interface EmbeddingPoint {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  anomaly_score: number;
+  threat_class: string;
+  confidence: number;
+  src_ip: string;
+  dst_ip: string;
+  timestamp: string;
+}
+
+export interface EmbeddingProjectorData {
+  points: EmbeddingPoint[];
+  explained_variance: number[];
+  total_points: number;
+  timestamp: string;
+}
+
+export interface EmbeddingMetadata {
+  total_points: number;
+  class_distribution: Record<string, number>;
+  avg_anomaly_score: number;
+  threat_classes: string[];
+  timestamp: string;
+}
+
+export const fetchEmbeddings = (params?: {
+  limit?: number;
+  threat_class?: string;
+  min_anomaly_score?: number;
+}) => api.get<EmbeddingProjectorData>('/api/v1/ml/embeddings', { params });
+
+export const fetchEmbeddingMetadata = () =>
+  api.get<EmbeddingMetadata>('/api/v1/ml/embeddings/metadata');
+
+// ── Threat Intel Dashboard ────────────────────────────────────────────
+
+export interface ThreatIntelSummary {
+  otx_enabled: boolean;
+  otx_server: string;
+  feed_status: string;
+  cache: { size: number; hits: number; misses: number; hit_rate: number };
+  total_queries: number;
+  total_errors: number;
+  threat_class_distribution: Record<string, number>;
+  geo_distribution: Record<string, number>;
+  high_risk_ips: Array<{
+    ip: string;
+    country: string;
+    pulse_count: number;
+    threat_score: number;
+    is_known_attacker: boolean;
+    threat_types: string[];
+  }>;
+  total_flows_analyzed: number;
+  timestamp: string;
+}
+
+export interface IOCTrend {
+  hour: string;
+  [key: string]: string | number;
+}
+
+export interface FeedHealth {
+  feeds: Array<{
+    name: string;
+    enabled: boolean;
+    status: string;
+    cache_size: number;
+    hit_rate: number;
+    total_queries: number;
+    total_errors: number;
+    error_rate: number;
+    ttl_seconds: number;
+    server: string;
+  }>;
+  timestamp: string;
+}
+
+export const fetchThreatIntelSummary = () =>
+  api.get<ThreatIntelSummary>('/api/v1/threat-intel/dashboard/summary');
+
+export const fetchIOCTrends = (hours?: number) =>
+  api.get<{ hours: number; trend: IOCTrend[]; timestamp: string }>(
+    '/api/v1/threat-intel/dashboard/ioc-trends',
+    { params: hours ? { hours } : undefined },
+  );
+
+export const bulkLookupIPs = (ips: string[]) =>
+  api.post<{ results: IPReputationResponse[]; timestamp: string }>(
+    '/api/v1/threat-intel/bulk-lookup',
+    ips,
+  );
+
+export const fetchFeedHealth = () =>
+  api.get<FeedHealth>('/api/v1/threat-intel/feed-health');
+
 export default api;

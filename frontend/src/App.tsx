@@ -8,6 +8,8 @@ import ModelsPage from './pages/ModelsPage';
 import ExplainPage from './pages/ExplainPage';
 import SignaturesPage from './pages/SignaturesPage';
 import SettingsPage from './pages/SettingsPage';
+import EmbeddingProjectorPage from './pages/EmbeddingProjectorPage';
+import ThreatIntelPage from './pages/ThreatIntelPage';
 import { fetchHealth, HealthStatus } from './api/client';
 
 function App() {
@@ -34,6 +36,8 @@ function App() {
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/explain" element={<ExplainPage />} />
           <Route path="/signatures" element={<SignaturesPage />} />
+          <Route path="/embeddings" element={<EmbeddingProjectorPage />} />
+          <Route path="/threat-intel" element={<ThreatIntelPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </Layout>

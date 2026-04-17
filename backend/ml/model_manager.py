@@ -7,6 +7,7 @@ import logging
 import os
 import json
 import time
+import threading
 from typing import Dict, Optional, List
 from datetime import datetime
 import numpy as np
@@ -40,7 +41,7 @@ class MLModelManager:
         self.behavioral_analyzer: Optional[BehavioralAnalyzer] = None
         self.signature_engine: Optional[SignatureEngine] = None  # Phase 4
 
-        # Performance metrics
+        # Performance metrics — guarded by lock for thread-safe append from executor
         self.inference_times = {
             'anomaly': [],
             'classifier': [],
@@ -48,6 +49,7 @@ class MLModelManager:
             'behavioral': [],
             'signature': []  # Phase 4
         }
+        self._perf_lock = threading.Lock()
 
         # Device info
         self.device = gpu_manager.get_device()
@@ -264,7 +266,8 @@ class MLModelManager:
             result = self.anomaly_detector.predict(features.reshape(1, -1))
             inference_time = (time.time() - start) * 1000
 
-            self.inference_times['anomaly'].append(inference_time)
+            with self._perf_lock:
+                self.inference_times['anomaly'].append(inference_time)
 
             return {
                 'scores': {
@@ -288,7 +291,8 @@ class MLModelManager:
             result = self.threat_classifier.predict(features.reshape(1, -1))
             inference_time = (time.time() - start) * 1000
 
-            self.inference_times['classifier'].append(inference_time)
+            with self._perf_lock:
+                self.inference_times['classifier'].append(inference_time)
 
             return {
                 'scores': {
@@ -312,7 +316,8 @@ class MLModelManager:
             result = self.payload_analyzer.predict(payload_bytes)
             inference_time = (time.time() - start) * 1000
 
-            self.inference_times['payload'].append(inference_time)
+            with self._perf_lock:
+                self.inference_times['payload'].append(inference_time)
 
             return {
                 'scores': {
@@ -356,7 +361,8 @@ class MLModelManager:
             result = self.signature_engine.score_signature(flow_dict)
             inference_time = (time.time() - start) * 1000
 
-            self.inference_times['signature'].append(inference_time)
+            with self._perf_lock:
+                self.inference_times['signature'].append(inference_time)
 
             return {
                 'scores': {
@@ -389,10 +395,13 @@ class MLModelManager:
             )
 
         if scores.get('classification') and scores['classification'].get('confidence'):
-            # Convert from threat classification confidence to threat score
-            # Higher confidence in threat = higher threat score
+            predicted_class = scores['classification'].get('predicted_class', 'BENIGN')
+            confidence = scores['classification']['confidence']
+            # Only treat classifier confidence as a threat signal when predicting a threat class.
+            # Treating BENIGN confidence as threat score would invert the signal.
+            threat_confidence = confidence if predicted_class != 'BENIGN' else (1.0 - confidence)
             weighted_scores.append(
-                (scores['classification']['confidence'], 0.35)  # 35% weight (increased from 40%)
+                (float(np.clip(threat_confidence, 0.0, 1.0)), 0.35)  # 35% weight
             )
 
         if scores.get('payload') and scores['payload'].get('malicious_probability'):
@@ -422,6 +431,10 @@ class MLModelManager:
     def _recommend_action(self, threat_score: float, scores: Dict) -> str:
         """
         Recommend action based on threat score and model outputs.
+
+        BLOCK is only issued when the ensemble score is high AND at least one
+        high-confidence signal supports it, preventing false-positive blocks
+        caused by a single low-confidence model outlier.
         """
         if threat_score < 0.3:
             return 'ALLOW'
@@ -430,7 +443,21 @@ class MLModelManager:
         elif threat_score < 0.8:
             return 'ALERT'
         else:
-            return 'BLOCK'
+            # Require corroborating high-confidence signal before blocking
+            max_confidence = 0.0
+            clf = scores.get('classification')
+            if clf and clf.get('predicted_class', 'BENIGN') != 'BENIGN':
+                max_confidence = max(max_confidence, clf.get('confidence', 0.0))
+            sig = scores.get('signature')
+            if sig and sig.get('signature_score', 0) > 0:
+                max_confidence = max(max_confidence, sig['signature_score'])
+            pay = scores.get('payload')
+            if pay:
+                max_confidence = max(max_confidence, pay.get('malicious_probability', 0.0))
+            # Only block if at least one model is confident enough
+            if max_confidence >= 0.7:
+                return 'BLOCK'
+            return 'ALERT'
 
     def get_performance_stats(self) -> Dict:
         """
