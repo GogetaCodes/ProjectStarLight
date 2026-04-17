@@ -18,6 +18,8 @@ from utils.audit_logging import log_api_call, log_audit_event
 from api.auth import verify_api_key_header
 from api import explainability_routes
 from api import signature_routes
+from api import flow_routes
+from api import threat_intel_routes
 from ml.explainability_engine import ExplainabilityEngine
 from ml.narrative_generator import NarrativeGenerator
 from signatures.engine import SignatureEngine
@@ -113,6 +115,12 @@ explainability_routes.set_explainability_engine(explainability_engine)
 # Register signature detection routes (Phase 4+)
 app.include_router(signature_routes.router)
 signature_routes.set_signature_engine(signature_engine)
+
+# Register flow analysis routes
+app.include_router(flow_routes.router)
+
+# Register threat intelligence routes
+app.include_router(threat_intel_routes.router)
 
 
 # ============================================================================

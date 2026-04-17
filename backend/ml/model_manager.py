@@ -18,6 +18,7 @@ from .payload_analyzer import PayloadAnalysisEngine
 from .behavioral_analyzer import BehavioralAnalyzer
 from signatures.engine import SignatureEngine
 from config import gpu_manager, settings
+from integrations.otx_client import get_otx_client
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +204,29 @@ class MLModelManager:
 
         # Ensemble scoring
         result['ensemble_threat_score'] = self._ensemble_threat_score(result['scores'])
+
+        # OTX threat intelligence enrichment — adjust score based on IP reputation
+        src_ip = flow_dict.get('src_ip', '')
+        dst_ip = flow_dict.get('dst_ip', '')
+        otx_client = get_otx_client()
+        if otx_client.enabled and src_ip and dst_ip:
+            try:
+                classification = ''
+                if result['scores'].get('classification'):
+                    classification = result['scores']['classification'].get('predicted_class', '')
+                otx_adjustment = otx_client.adjust_threat_score(
+                    result['ensemble_threat_score'], classification, src_ip, dst_ip
+                )
+                result['ensemble_threat_score'] = otx_adjustment['adjusted_score']
+                result['otx_enrichment'] = {
+                    'adjustment': otx_adjustment['adjustment'],
+                    'reasons': otx_adjustment['reasons'],
+                    'reclassification_hint': otx_adjustment.get('reclassification_hint'),
+                }
+                result['otx_features'] = otx_client.get_ml_enrichment(src_ip, dst_ip)
+            except Exception as e:
+                logger.debug(f"OTX enrichment skipped in scoring: {e}")
+
         result['recommended_action'] = self._recommend_action(
             result['ensemble_threat_score'],
             result['scores']

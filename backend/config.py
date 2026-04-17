@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     SNORT_RULE_PATH: str = os.getenv("SNORT_RULE_PATH", "backend/signatures/rules/snort")
     RULE_IMPORT_MAX_SIZE_MB: int = int(os.getenv("RULE_IMPORT_MAX_SIZE_MB", "10"))
 
+    # Threat Intelligence — AlienVault OTX
+    OTX_API_KEY: str = os.getenv("OTX_API_KEY", "")
+    OTX_SERVER: str = os.getenv("OTX_SERVER", "https://otx.alienvault.com")
+    OTX_ENABLED: bool = os.getenv("OTX_ENABLED", "false").lower() == "true"
+    OTX_CACHE_TTL_SECONDS: int = int(os.getenv("OTX_CACHE_TTL_SECONDS", "3600"))
+    OTX_REQUEST_TIMEOUT_SECONDS: int = int(os.getenv("OTX_REQUEST_TIMEOUT_SECONDS", "10"))
+    OTX_MAX_CONCURRENT_REQUESTS: int = int(os.getenv("OTX_MAX_CONCURRENT_REQUESTS", "5"))
+
     class Config:
         env_file = ".env"
 

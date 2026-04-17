@@ -89,6 +89,9 @@ services:
       context: .
       dockerfile: Dockerfile.backend
     container_name: ai-firewall-backend
+    env_file:
+      - .env
+      - threat_intel_secrets.env
     environment:
       DATABASE_URL: postgresql://firewall_user:${DB_PASSWORD:-firewall_password}@postgres:5432/aifirewall
       INFLUX_URL: http://influxdb:8086

@@ -69,6 +69,12 @@ export interface MLScoreResponse {
   behavioral_risk: number;
   ensemble_threat_score: number;
   recommended_action: string;
+  otx_enrichment?: {
+    adjustment: number;
+    reasons: string[];
+    reclassification_hint: string | null;
+  };
+  otx_features?: Record<string, number>;
 }
 
 export interface SignatureRule {
@@ -153,5 +159,168 @@ export const fetchFeatureImportance = () =>
   api.get('/api/v1/explain/feature-importance');
 
 export const fetchExplainHealth = () => api.get('/api/v1/explain/health');
+
+// ── Flow Analysis ─────────────────────────────────────────────────────
+
+export interface OSFingerprint {
+  os_family: string;
+  os_versions: string[];
+  confidence: number;
+  detection_method: string;
+  raw_ttl: number | null;
+}
+
+export interface IPIntelligence {
+  ip: string;
+  ip_class: string;
+  is_private: boolean;
+  is_loopback: boolean;
+  is_multicast: boolean;
+  reverse_dns: string | null;
+  geo_hint: string | null;
+}
+
+export interface ServiceInfo {
+  port: number;
+  service: string;
+  risk: string;
+  description: string;
+}
+
+export interface CategoryDetail {
+  category: string;
+  summary: string;
+  detail: string;
+  indicators: string[];
+  mitre_tactics: string[];
+  risk_level: string;
+}
+
+export interface FlowAnalysis {
+  flow_id: string;
+  flow_key: string;
+  src_ip: string;
+  dst_ip: string;
+  src_port: number;
+  dst_port: number;
+  protocol: string;
+  app_protocol: string | null;
+  packets_sent: number;
+  packets_received: number;
+  bytes_sent: number;
+  bytes_received: number;
+  duration_seconds: number;
+  first_seen: string;
+  last_seen: string;
+  state: string;
+  tcp_flags: string;
+  src_os: OSFingerprint;
+  dst_os: OSFingerprint;
+  src_intel: IPIntelligence;
+  dst_intel: IPIntelligence;
+  src_service: ServiceInfo | null;
+  dst_service: ServiceInfo | null;
+  classification: string;
+  threat_score: number;
+  category_detail: CategoryDetail;
+  otx?: OTXEnrichment | null;
+  packet_rate: number;
+  byte_rate: number;
+  avg_pkt_size_fwd: number;
+  avg_pkt_size_rev: number;
+  bytes_ratio: number;
+  timestamp: string;
+}
+
+export interface FlowListResponse {
+  flows: FlowAnalysis[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export const fetchFlows = (params?: {
+  page?: number;
+  page_size?: number;
+  src_ip?: string;
+  dst_ip?: string;
+  classification?: string;
+  min_score?: number;
+  protocol?: string;
+}) => api.get<FlowListResponse>('/api/v1/flows', { params });
+
+export const fetchFlowCategories = () =>
+  api.get<Record<string, CategoryDetail>>('/api/v1/flows/categories');
+
+// ── Threat Intelligence (OTX) ─────────────────────────────────────────
+
+export interface OTXEnrichment {
+  enabled: boolean;
+  src_reputation: number;
+  src_pulse_count: number;
+  src_country: string;
+  src_as_name: string;
+  src_is_known_attacker: boolean;
+  src_is_known_scanner: boolean;
+  src_is_tor_exit: boolean;
+  src_threat_types: string[];
+  src_malware_families: string[];
+  dst_reputation: number;
+  dst_pulse_count: number;
+  dst_country: string;
+  dst_as_name: string;
+  dst_is_known_attacker: boolean;
+  dst_is_known_scanner: boolean;
+  dst_is_tor_exit: boolean;
+  dst_threat_types: string[];
+  dst_malware_families: string[];
+  score_adjustment: number;
+  adjustment_reasons: string[];
+  reclassification_hint: string | null;
+}
+
+export interface IPReputationResponse {
+  ip: string;
+  reputation_score: number;
+  pulse_count: number;
+  threat_types: string[];
+  malware_families: string[];
+  country_code: string;
+  country_name: string;
+  city: string;
+  asn: number;
+  as_name: string;
+  is_known_attacker: boolean;
+  is_known_scanner: boolean;
+  is_tor_exit: boolean;
+  is_proxy: boolean;
+  related_pulses: Array<{ id: string; name: string; created: string; tags: string[] }>;
+  categories: string[];
+  threat_score_normalized: number;
+  cached: boolean;
+  query_timestamp: string;
+  error: string | null;
+}
+
+export interface ThreatIntelStatus {
+  enabled: boolean;
+  server: string;
+  has_api_key: boolean;
+  total_queries: number;
+  total_errors: number;
+  cache: { size: number; hits: number; misses: number; hit_rate: number };
+}
+
+export const fetchThreatIntelStatus = () =>
+  api.get<ThreatIntelStatus>('/api/v1/threat-intel/status');
+
+export const lookupIPReputation = (ip: string) =>
+  api.get<IPReputationResponse>(`/api/v1/threat-intel/ip/${ip}`);
+
+export const fetchMLEnrichment = (src_ip: string, dst_ip: string) =>
+  api.get<{ features: Record<string, number>; src_ip: string; dst_ip: string; timestamp: string }>(
+    '/api/v1/threat-intel/enrich',
+    { params: { src_ip, dst_ip } },
+  );
 
 export default api;
