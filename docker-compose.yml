@@ -82,6 +82,13 @@ services:
     networks:
       - firewall-net
     restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
 
   # FastAPI backend service
   backend:
@@ -121,6 +128,13 @@ services:
     restart: unless-stopped
     volumes:
       - ./backend:/app:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
 
   # Frontend (React)
   frontend:

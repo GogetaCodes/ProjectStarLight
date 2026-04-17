@@ -26,6 +26,13 @@ def get_model_manager() -> MLModelManager:
     return _model_manager
 
 
+# Helper function - import from auth module
+from api.auth import verify_api_key_header
+async def get_api_key(request) -> str:
+    """Verify API key for ML endpoints."""
+    return await verify_api_key_header(request)
+
+
 # Request/Response Models
 class FlowAnalysisRequest(BaseModel):
     """Request to analyze a network flow."""
@@ -36,7 +43,7 @@ class FlowAnalysisRequest(BaseModel):
     protocol: str = Field(..., description="Protocol (TCP/UDP/ICMP)")
     duration: float = Field(..., description="Flow duration in seconds")
     packets: int = Field(..., description="Total packets")
-    bytes: int = Field(..., description="Total bytes")
+    total_bytes: int = Field(..., description="Total bytes")
     payload_forward: Optional[bytes] = Field(None, description="Forward payload")
     payload_reverse: Optional[bytes] = Field(None, description="Reverse payload")
     tcp_flags: Optional[str] = Field(None, description="TCP flags")
@@ -85,7 +92,7 @@ async def score_network_flow(
             'protocol': request.protocol,
             'duration': request.duration,
             'packets': request.packets,
-            'bytes': request.bytes,
+            'bytes': request.total_bytes,
             'payload_forward': request.payload_forward,
             'payload_reverse': request.payload_reverse,
             'tcp_flags': request.tcp_flags,
@@ -193,13 +200,6 @@ async def analyze_flow_batch(
         )
 
 
-# Helper function - import from auth module
-from api.auth import verify_api_key_header
-async def get_api_key(request) -> str:
-    """Verify API key for ML endpoints."""
-    return await verify_api_key_header(request)
-
-
 # ── Embedding Projector Endpoints ──────────────────────────────────────
 
 class EmbeddingPoint(BaseModel):
@@ -251,7 +251,7 @@ async def ingest_embedding(
         'src_ip': flow.src_ip, 'dst_ip': flow.dst_ip,
         'src_port': flow.src_port, 'dst_port': flow.dst_port,
         'protocol': flow.protocol, 'duration': flow.duration,
-        'packets': flow.packets, 'bytes': flow.bytes,
+        'packets': flow.packets, 'bytes': flow.total_bytes,
         'payload_forward': flow.payload_forward, 'timestamp': datetime.utcnow().timestamp()
     }
     result = manager.score_flow(flow_dict)

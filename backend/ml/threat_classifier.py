@@ -90,12 +90,13 @@ class ThreatClassifier:
             'reg_lambda': 1,
         }
 
-        # Use GPU if available
+        # Use GPU if available — XGBoost 2.x uses `device` instead of deprecated gpu_hist/gpu_id
         if self.use_gpu:
-            params['tree_method'] = 'gpu_hist'
-            params['gpu_id'] = self.gpu_id
-            logger.info(f"Using GPU {self.gpu_id} for training")
+            params['device'] = f'cuda:{self.gpu_id}'
+            params['tree_method'] = 'hist'  # 'hist' on a cuda device = GPU
+            logger.info(f"Using GPU {self.gpu_id} for training (XGBoost device=cuda:{self.gpu_id})")
         else:
+            params['device'] = 'cpu'
             params['tree_method'] = 'hist'
             logger.info("Using CPU for training")
 
@@ -413,10 +414,13 @@ class ThreatClassifier:
         logger.info(f"Model saved to {model_path}")
 
     @classmethod
-    def load(cls, model_path: str, gpu_id: int = 0) -> 'ThreatClassifier':
+    def load(cls, model_path: str, gpu_id: int = 0, use_gpu: bool = True) -> 'ThreatClassifier':
         """Load model from disk."""
-        classifier = cls(gpu_id=gpu_id)
+        classifier = cls(gpu_id=gpu_id, use_gpu=use_gpu)
         classifier.model = xgb.Booster(model_file=model_path)
+        # Restore the device the booster should run on for prediction
+        if use_gpu:
+            classifier.model.set_param({'device': f'cuda:{gpu_id}'})
         logger.info(f"Model loaded from {model_path}")
 
         # Initialize SHAP explainer on load

@@ -82,7 +82,11 @@ class MLModelManager:
             try:
                 clf_path = os.path.join(self.models_dir, 'threat_classifier.json')
                 if os.path.exists(clf_path):
-                    self.threat_classifier = ThreatClassifier.load(clf_path)
+                    self.threat_classifier = ThreatClassifier.load(
+                        clf_path,
+                        gpu_id=settings.GPU_DEVICE_ID,
+                        use_gpu=gpu_manager.cuda_available and settings.GPU_ENABLED,
+                    )
                     logger.info("✓ Threat classifier loaded")
                 else:
                     logger.warning("Threat classifier model not found")

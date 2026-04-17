@@ -8,8 +8,10 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
+const DEFAULT_API_KEY = process.env.REACT_APP_DEFAULT_API_KEY || '';
+
 api.interceptors.request.use((config) => {
-  const key = localStorage.getItem('apiKey');
+  const key = localStorage.getItem('apiKey') || DEFAULT_API_KEY;
   if (key) config.headers['X-API-Key'] = key;
   return config;
 });
