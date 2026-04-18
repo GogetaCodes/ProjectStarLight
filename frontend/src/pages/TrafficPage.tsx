@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Filter, Pause, Play, ArrowUpDown } from 'lucide-react';
-import { fetchCaptureStats, CaptureStats } from '../api/client';
+import { fetchCaptureStats, fetchFlows, CaptureStats, FlowAnalysis } from '../api/client';
 
 interface FlowEntry {
   id: string;
@@ -16,29 +16,19 @@ interface FlowEntry {
   timestamp: string;
 }
 
-// Generate mock flows for demo purposes until real flow API is wired
-let flowCounter = 0;
-const protocols = ['TCP', 'UDP', 'ICMP', 'TCP', 'TCP', 'UDP'];
-const classes = ['BENIGN', 'BENIGN', 'BENIGN', 'PortScan', 'DDoS', 'BENIGN', 'FTP-Patator', 'BENIGN'];
-const randomIP = () => `${10 + Math.floor(Math.random() * 240)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`;
-
-const generateFlow = (): FlowEntry => {
-  flowCounter++;
-  const cls = classes[Math.floor(Math.random() * classes.length)];
-  return {
-    id: `flow-${flowCounter}`,
-    src_ip: randomIP(),
-    src_port: 1024 + Math.floor(Math.random() * 64000),
-    dst_ip: randomIP(),
-    dst_port: [80, 443, 22, 53, 8080, 3306][Math.floor(Math.random() * 6)],
-    protocol: protocols[Math.floor(Math.random() * protocols.length)],
-    packets: Math.floor(Math.random() * 500) + 1,
-    bytes: Math.floor(Math.random() * 100000),
-    score: cls === 'BENIGN' ? Math.random() * 0.3 : 0.5 + Math.random() * 0.5,
-    classification: cls,
-    timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
-  };
-};
+const toFlowEntry = (f: FlowAnalysis): FlowEntry => ({
+  id: f.flow_id,
+  src_ip: f.src_ip,
+  src_port: f.src_port,
+  dst_ip: f.dst_ip,
+  dst_port: f.dst_port,
+  protocol: f.protocol,
+  packets: f.packets_sent + f.packets_received,
+  bytes: f.bytes_sent + f.bytes_received,
+  score: f.threat_score,
+  classification: f.classification,
+  timestamp: f.last_seen || f.timestamp,
+});
 
 const TrafficPage: React.FC = () => {
   const [flows, setFlows] = useState<FlowEntry[]>([]);
@@ -47,16 +37,19 @@ const TrafficPage: React.FC = () => {
   const [filter, setFilter] = useState('');
   const [sortCol, setSortCol] = useState<keyof FlowEntry>('timestamp');
   const [sortAsc, setSortAsc] = useState(false);
+  const [page, setPage] = useState(1);
+  const [error, setError] = useState('');
 
   const poll = useCallback(() => {
     if (paused) return;
-    // Add a batch of new flows
-    setFlows((prev) => {
-      const batch = Array.from({ length: 2 + Math.floor(Math.random() * 3) }, generateFlow);
-      return [...batch, ...prev].slice(0, 200);
-    });
+    fetchFlows({ page, page_size: 100 })
+      .then((r) => {
+        setFlows(r.data.flows.map(toFlowEntry));
+        setError('');
+      })
+      .catch((e) => setError(e?.response?.data?.detail || 'Failed to fetch flows'));
     fetchCaptureStats().then((r) => setCapture(r.data)).catch(() => {});
-  }, [paused]);
+  }, [paused, page]);
 
   useEffect(() => {
     poll();
@@ -143,6 +136,30 @@ const TrafficPage: React.FC = () => {
           />
         </div>
         <span className="text-xs text-slate-600">{filtered.length} flows</span>
+      </div>
+
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3 text-sm text-red-400">
+          {error}
+        </div>
+      )}
+
+      {/* Pagination */}
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => setPage((p) => Math.max(1, p - 1))}
+          disabled={page <= 1}
+          className="px-3 py-1.5 text-xs bg-slate-800 text-slate-300 rounded-lg disabled:opacity-40"
+        >
+          Prev
+        </button>
+        <span className="text-xs text-slate-500">Page {page}</span>
+        <button
+          onClick={() => setPage((p) => p + 1)}
+          className="px-3 py-1.5 text-xs bg-slate-800 text-slate-300 rounded-lg"
+        >
+          Next
+        </button>
       </div>
 
       {/* Table */}

@@ -250,6 +250,15 @@ def _get_embedding_lock():
     return _EMBEDDING_LOCK
 
 
+def store_embedding_point(point: Dict) -> None:
+    """Store an embedding point from external callers (e.g. flow_routes auto-scoring)."""
+    lock = _get_embedding_lock()
+    with lock:
+        _EMBEDDING_STORE.append(point)
+        if len(_EMBEDDING_STORE) > 5000:
+            del _EMBEDDING_STORE[:500]
+
+
 @router.post("/embeddings/ingest")
 async def ingest_embedding(
     flow: FlowAnalysisRequest,

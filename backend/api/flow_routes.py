@@ -19,6 +19,22 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/flows", tags=["Flow Analysis"])
 
+# Lazy reference to model manager for ML scoring of captured flows
+_ml_manager = None
+
+def _get_ml_manager():
+    """Get ML model manager (lazy init to avoid circular import at module load)."""
+    global _ml_manager
+    if _ml_manager is None:
+        try:
+            from ml.model_manager import MLModelManager
+            mgr = MLModelManager()
+            mgr.load_models()
+            _ml_manager = mgr
+        except Exception as e:
+            logger.warning(f"ML model manager unavailable for flow scoring: {e}")
+    return _ml_manager
+
 
 # ── OS Fingerprinting Database ─────────────────────────────────────────
 # TTL-based passive OS fingerprinting (p0f-style)
@@ -537,8 +553,49 @@ async def list_flows(
                 flags = fd.get("tcp_flags", "")
 
                 ttl_src = feat.get("ttl")
-                classification_val = feat.get("classification", "BENIGN")
+                classification_val = feat.get("classification", "")
                 score = float(feat.get("threat_score", 0.0))
+
+                # If no classification from capture, try ML scoring
+                if not classification_val or classification_val == "BENIGN":
+                    mgr = _get_ml_manager()
+                    if mgr:
+                        try:
+                            flow_dict = {
+                                'src_ip': src, 'dst_ip': dst,
+                                'src_port': sp, 'dst_port': dp,
+                                'protocol': proto,
+                                'duration': dur,
+                                'packets': pkts_s + pkts_r,
+                                'bytes': bs + br_,
+                                'timestamp': datetime.utcnow().timestamp(),
+                            }
+                            ml_result = mgr.score_flow(flow_dict)
+                            score = ml_result.get('ensemble_threat_score', score)
+                            cls_info = ml_result.get('scores', {}).get('classification', {})
+                            if cls_info and cls_info.get('predicted_class'):
+                                classification_val = cls_info['predicted_class']
+
+                            # Auto-ingest embedding for the projector
+                            try:
+                                from api.ml_routes import store_embedding_point
+                                store_embedding_point({
+                                    "id": entry_id,
+                                    "x": 0.0, "y": 0.0, "z": 0.0,
+                                    "anomaly_score": score,
+                                    "threat_class": classification_val or "UNKNOWN",
+                                    "confidence": cls_info.get('confidence', 0.0) if cls_info else 0.0,
+                                    "src_ip": src,
+                                    "dst_ip": dst,
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                })
+                            except Exception:
+                                pass
+                        except Exception as ml_err:
+                            logger.debug(f"ML scoring skipped for flow: {ml_err}")
+
+                if not classification_val:
+                    classification_val = "BENIGN"
 
                 # Apply filters
                 if src_ip and src_ip not in src:

@@ -5,6 +5,7 @@ This is the separate service that feeds the FastAPI backend.
 import logging
 import asyncio
 import json
+import math
 from typing import Optional
 import redis
 from redis import Redis
@@ -13,6 +14,16 @@ from capture.packet_capture import PacketCapture, PacketMetadata
 from capture.flow_tracker import FlowTracker, NetworkFlow
 from capture.metadata_extractor import MetadataExtractor
 from utils.audit_logging import log_audit_event
+
+
+def _safe_json(obj):
+    """JSON encoder that handles bytes, NaN, and Inf."""
+    if isinstance(obj, bytes):
+        return obj.hex()
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return 0.0
+    raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
 
 # Configure logging
 logging.basicConfig(
@@ -101,11 +112,11 @@ class CaptureService:
 
                 self.redis_pool.xadd(
                     "capture:packets",
-                    {"data": json.dumps(packet_msg)}
+                    {"data": json.dumps(packet_msg, default=_safe_json)}
                 )
 
-                # Topic: capture:flows (only on flow state change)
-                if self.packet_count % 100 == 0:  # Publish periodically
+                # Topic: capture:flows (publish frequently for real-time UI)
+                if self.packet_count % 10 == 0:  # Publish every 10 packets
                     flow_msg = {
                         "type": "flow",
                         "flow_data": flow.to_dict(),
@@ -114,11 +125,11 @@ class CaptureService:
 
                     self.redis_pool.xadd(
                         "capture:flows",
-                        {"data": json.dumps(flow_msg)}
+                        {"data": json.dumps(flow_msg, default=_safe_json)}
                     )
 
             # Log metrics periodically
-            if self.packet_count % 10000 == 0:
+            if self.packet_count % 500 == 0:
                 stats = self.flow_tracker.get_stats()
                 logger.info(
                     f"Capture stats - Packets: {self.packet_count}, "
@@ -137,7 +148,7 @@ class CaptureService:
 
                 self.redis_pool.set(
                     "capture:metrics",
-                    json.dumps(metrics)
+                    json.dumps(metrics, default=_safe_json)
                 )
 
         except Exception as e:

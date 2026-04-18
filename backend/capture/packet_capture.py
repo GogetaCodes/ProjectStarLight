@@ -64,11 +64,179 @@ class PacketCapture:
         """Set callback function for each captured packet."""
         self.callback = callback
 
+    def _resolve_interface(self) -> Optional[str]:
+        """Resolve the configured interface name to a valid capture interface.
+
+        Autodetection strategy:
+          1. If the configured name matches an existing interface exactly, use it.
+          2. Partial / case-insensitive match against name and description.
+          3. Fallback: pick the first non-loopback interface with an IP address
+             (most likely the default gateway interface).
+
+        Works on both Linux (kernel names like eth0, ens33, wlan0) and
+        Windows (friendly names like 'Ethernet', 'Wi-Fi', or NPF GUIDs).
+        """
+        import platform
+        configured = self.interface
+        system = platform.system()
+
+        # ── Gather available interfaces (cross-platform) ──────────────
+        ifaces: List[Dict[str, Any]] = []
+        try:
+            if system == "Windows":
+                from scapy.arch.windows import get_windows_if_list
+                ifaces = get_windows_if_list()
+            else:
+                # Linux / macOS — use psutil if available, else /sys/class/net
+                ifaces = self._enumerate_linux_interfaces()
+        except Exception as e:
+            logger.warning(f"Interface enumeration failed ({system}): {e}")
+            return configured
+
+        if not ifaces:
+            logger.warning("No network interfaces found, using configured value")
+            return configured
+
+        self._log_available_interfaces(ifaces, system)
+
+        # ── 1. Exact match ────────────────────────────────────────────
+        for iface in ifaces:
+            name = iface.get("name", "")
+            if name == configured:
+                logger.info(f"Interface exact match: '{configured}'")
+                return name
+
+        # ── 2. Partial / case-insensitive match ──────────────────────
+        cfg_lower = configured.lower()
+        for iface in ifaces:
+            name = iface.get("name", "")
+            desc = iface.get("description", "")
+            if cfg_lower in name.lower() or cfg_lower in desc.lower():
+                logger.info(f"Interface partial match: '{configured}' -> '{name}' ({desc})")
+                return name
+
+        # ── 3. Fallback: first non-loopback interface with an address ─
+        best = self._pick_default_interface(ifaces)
+        if best:
+            logger.info(f"Interface '{configured}' not found — auto-selected '{best}'")
+            return best
+
+        logger.warning(f"No suitable interface found, falling back to '{configured}'")
+        return configured
+
+    @staticmethod
+    def _enumerate_linux_interfaces() -> List[Dict[str, Any]]:
+        """List network interfaces on Linux/macOS with name, description, and IP."""
+        import os, subprocess
+        ifaces: List[Dict[str, Any]] = []
+
+        # Prefer psutil if installed (gives IPs + flags)
+        try:
+            import psutil
+            addrs = psutil.net_if_addrs()
+            stats = psutil.net_if_stats()
+            for name, addr_list in addrs.items():
+                ip = ""
+                for a in addr_list:
+                    if a.family.name == "AF_INET":
+                        ip = a.address
+                        break
+                is_up = stats.get(name, None)
+                ifaces.append({
+                    "name": name,
+                    "description": f"ip={ip}" if ip else "no-ip",
+                    "ip": ip,
+                    "is_up": is_up.isup if is_up else False,
+                    "is_loopback": name == "lo" or ip == "127.0.0.1",
+                })
+            return ifaces
+        except ImportError:
+            pass
+
+        # Fallback: read /sys/class/net (Linux only)
+        net_dir = "/sys/class/net"
+        if os.path.isdir(net_dir):
+            for name in os.listdir(net_dir):
+                is_loopback = False
+                ip = ""
+                try:
+                    with open(os.path.join(net_dir, name, "type")) as f:
+                        # type 772 = loopback
+                        is_loopback = f.read().strip() == "772"
+                except (OSError, IOError):
+                    pass
+                # Try to get IP via ip command
+                try:
+                    out = subprocess.check_output(
+                        ["ip", "-4", "-o", "addr", "show", name],
+                        timeout=2, stderr=subprocess.DEVNULL,
+                    ).decode()
+                    # format: "2: eth0    inet 10.0.2.15/24 ..."
+                    for token in out.split():
+                        if "/" in token and "." in token:
+                            ip = token.split("/")[0]
+                            break
+                except Exception:
+                    pass
+                # Check operstate
+                is_up = False
+                try:
+                    with open(os.path.join(net_dir, name, "operstate")) as f:
+                        is_up = f.read().strip() == "up"
+                except (OSError, IOError):
+                    pass
+                ifaces.append({
+                    "name": name,
+                    "description": f"ip={ip}" if ip else "no-ip",
+                    "ip": ip,
+                    "is_up": is_up,
+                    "is_loopback": is_loopback,
+                })
+        return ifaces
+
+    @staticmethod
+    def _pick_default_interface(ifaces: List[Dict[str, Any]]) -> Optional[str]:
+        """Pick the best default interface: non-loopback, UP, with an IP address."""
+        # Prefer interfaces that are up and have an IP
+        for iface in ifaces:
+            desc = iface.get("description", "").lower()
+            is_lo = iface.get("is_loopback", False) or "loopback" in desc or iface.get("name") == "lo"
+            if is_lo:
+                continue
+            ip = iface.get("ip", "")
+            is_up = iface.get("is_up", True)
+            if ip and is_up:
+                return iface["name"]
+        # Relax: any non-loopback
+        for iface in ifaces:
+            desc = iface.get("description", "").lower()
+            is_lo = iface.get("is_loopback", False) or "loopback" in desc or iface.get("name") == "lo"
+            if not is_lo:
+                return iface["name"]
+        return None
+
+    @staticmethod
+    def _log_available_interfaces(ifaces: List[Dict[str, Any]], system: str) -> None:
+        """Log discovered interfaces for troubleshooting."""
+        summary = []
+        for iface in ifaces[:15]:
+            name = iface.get("name", "?")
+            desc = iface.get("description", "")
+            ip = iface.get("ip", "")
+            tag = f"{name}"
+            if ip:
+                tag += f" ({ip})"
+            elif desc:
+                tag += f" [{desc[:40]}]"
+            summary.append(tag)
+        logger.info(f"Available interfaces ({system}): {', '.join(summary)}")
+
     def start_capture(self) -> None:
         """Start packet capture on interface."""
-        logger.info(f"Starting packet capture on interface: {self.interface}")
+        resolved = self._resolve_interface()
+        logger.info(f"Starting packet capture on interface: {resolved} (configured: {self.interface})")
         sniff(
-            iface=self.interface,
+            iface=resolved,
             prn=self._process_packet,
             store=False,
             count=self.packet_count if self.packet_count > 0 else 0,

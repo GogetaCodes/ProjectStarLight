@@ -63,11 +63,12 @@ services:
       context: .
       dockerfile: Dockerfile.capture
     container_name: ai-firewall-capture
+    network_mode: host
     environment:
-      REDIS_HOST: redis
+      REDIS_HOST: 127.0.0.1
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
-      CAPTURE_INTERFACE: ${CAPTURE_INTERFACE:-eth0}
+      CAPTURE_INTERFACE: ${CAPTURE_INTERFACE:-Ethernet}
       GPU_ENABLED: ${GPU_ENABLED:-true}
       CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
     depends_on:
@@ -79,8 +80,6 @@ services:
     privileged: true
     volumes:
       - /proc:/proc:ro
-    networks:
-      - firewall-net
     restart: unless-stopped
     deploy:
       resources:
@@ -141,9 +140,10 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        REACT_APP_API_URL: http://localhost:8000
+        REACT_APP_DEFAULT_API_KEY: ${API_KEY:?Set API_KEY in .env}
     container_name: ai-firewall-frontend
-    environment:
-      REACT_APP_API_URL: http://backend:8000
     ports:
       - "3000:3000"
     depends_on:
