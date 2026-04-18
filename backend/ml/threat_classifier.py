@@ -250,9 +250,11 @@ class ThreatClassifier:
                 shap_values_for_class = shap_values
 
             # Get base value
-            base_value = float(self.explainer.expected_value)
-            if isinstance(base_value, list):
+            base_value = self.explainer.expected_value
+            if isinstance(base_value, (list, np.ndarray)):
                 base_value = float(base_value[predicted_class_id])
+            else:
+                base_value = float(base_value)
 
             # Sort by absolute SHAP value
             abs_shap = np.abs(shap_values_for_class[0])

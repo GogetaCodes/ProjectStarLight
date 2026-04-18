@@ -1,4 +1,4 @@
-"""
+﻿"""
 FastAPI backend for AI Firewall.
 Main application entry point with API endpoints.
 """
@@ -7,7 +7,7 @@ import os
 import time
 import threading
 from typing import Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request
@@ -27,6 +27,8 @@ from api import ml_routes
 from ml.explainability_engine import ExplainabilityEngine
 from ml.narrative_generator import NarrativeGenerator
 from signatures.engine import SignatureEngine
+from response.engine import AdaptiveResponseEngine
+from utils.fips_crypto import fips_audit_report
 
 # Configure logging
 logging.basicConfig(
@@ -50,6 +52,13 @@ narrative_generator = NarrativeGenerator()
 # Initialize signature engine for rule-based threat detection
 signature_engine = SignatureEngine()
 
+# ============================================================================
+# Phase 5: Adaptive Response Engine
+# ============================================================================
+
+# Initialize the adaptive response engine for decision-making
+response_engine = AdaptiveResponseEngine()
+
 # Will be populated when models are loaded
 _models_loaded = False
 
@@ -61,7 +70,7 @@ _models_loaded = False
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup and shutdown."""
-    # Startup — validate required configuration
+    # Startup â€” validate required configuration
     validate_required_settings()
     logger.info("AI Firewall backend starting...")
     gpu_status = gpu_manager.get_status()
@@ -94,13 +103,15 @@ async def lifespan(app: FastAPI):
 # ============================================================================
 
 app = FastAPI(
-    title="AI Firewall Backend",
-    description="Production-grade AI-powered network firewall for DoD",
-    version="0.1.0-phase1",
-    lifespan=lifespan
+    title="AEGIS AI Firewall",
+    description="AI-powered adaptive network defense system",
+    version="1.0.0-phase2",
+    lifespan=lifespan,
+    docs_url="/docs" if os.environ.get("AEGIS_ENV", "development") != "production" else None,
+    redoc_url=None,
 )
 
-# CORS middleware — restrict to configured origins
+# CORS middleware â€” restrict to configured origins
 _cors_origins_raw = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
 CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_origins_raw.split(",") if o.strip()]
 
@@ -114,6 +125,26 @@ app.add_middleware(
 
 # Request body size limit (default 10 MB)
 MAX_REQUEST_BODY_BYTES = int(os.environ.get("MAX_REQUEST_BODY_BYTES", str(10 * 1024 * 1024)))
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """Add security headers to all responses (OWASP best practice)."""
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "0"  # Disabled per OWASP â€” rely on CSP instead
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    if os.environ.get("AEGIS_ENV") == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+        )
+    return response
 
 # ============================================================================
 # Register API Routes (Phase 3+)
@@ -267,8 +298,8 @@ async def health_check() -> HealthCheckResponse:
     """Health check endpoint - no auth required."""
     return HealthCheckResponse(
         status="healthy",
-        timestamp=datetime.utcnow().isoformat(),
-        version="0.1.0-phase1",
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        version="1.0.0-phase2",
         gpu_status=gpu_manager.get_status()
     )
 
@@ -323,7 +354,7 @@ async def get_capture_stats(api_key: str = Depends(verify_api_key_header)) -> Ca
             active_flows=metrics.get("active_flows", 0),
             total_bytes=metrics.get("total_bytes", 0),
             total_packets=metrics.get("total_packets", 0),
-            timestamp=datetime.utcnow().isoformat()
+            timestamp=datetime.now(timezone.utc).isoformat()
         )
 
     except redis.ConnectionError:
@@ -335,7 +366,7 @@ async def get_capture_stats(api_key: str = Depends(verify_api_key_header)) -> Ca
         logger.error(f"Error getting capture stats: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            detail="Failed to retrieve capture statistics"
         )
 
 
@@ -371,11 +402,54 @@ async def get_version(api_key: str = Depends(verify_api_key_header)) -> Dict[str
         torch_version = "not installed"
 
     return {
-        "version": "0.1.0-phase1",
-        "component": "Backend",
+        "version": "1.0.0-phase2",
+        "component": "AEGIS Backend",
         "python": "3.11+",
         "pytorch": torch_version,
         "gpu_support": "yes" if gpu_manager.cuda_available else "no",
+    }
+
+
+# ============================================================================
+# ML Model Health & FIPS Compliance Endpoints (Authenticated)
+# ============================================================================
+
+@app.get("/api/v1/ml/health")
+async def get_ml_health(api_key: str = Depends(verify_api_key_header)) -> Dict[str, Any]:
+    """Get ML model health status for all ensemble engines."""
+    engines = {
+        "anomaly_detector": {"status": "loaded" if _models_loaded else "not_loaded", "type": "IsolationForest+Autoencoder"},
+        "threat_classifier": {"status": "loaded" if _models_loaded else "not_loaded", "type": "XGBoost"},
+        "payload_analyzer": {"status": "loaded" if _models_loaded else "not_loaded", "type": "CNN+BiLSTM+Attention"},
+        "behavioral_analyzer": {"status": "loaded" if _models_loaded else "not_loaded", "type": "NetworkX Graph"},
+        "signature_engine": {"status": "active", "type": "Snort/YARA", "rules_loaded": signature_engine.rule_count if hasattr(signature_engine, 'rule_count') else 0},
+    }
+
+    response_stats = response_engine.get_stats()
+
+    return {
+        "ensemble_status": "operational" if _models_loaded else "degraded",
+        "engines": engines,
+        "response_engine": {
+            "status": "active",
+            "fail_closed": response_engine.fail_closed,
+            "stats": response_stats,
+        },
+        "gpu_available": gpu_manager.cuda_available,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.get("/api/v1/compliance/fips")
+async def get_fips_status(api_key: str = Depends(verify_api_key_header)) -> Dict[str, Any]:
+    """Get FIPS 140-2 cryptographic compliance audit report."""
+    report = fips_audit_report()
+    return {
+        "fips_status": report["status"],
+        "approved_algorithms": report["approved_algorithms"],
+        "findings": report["findings"],
+        "prohibited_algorithms": report["prohibited_algorithms"],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -391,22 +465,22 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         content={
             "error": exc.detail,
             "detail": exc.detail,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     )
 
 
 @app.exception_handler(Exception)
 async def general_exception_handler(request: Request, exc: Exception):
-    """General exception handler."""
-    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    """General exception handler â€” never leaks internal details."""
+    logger.error(f"Unhandled exception on {request.method} {request.url.path}: {type(exc).__name__}", exc_info=True)
 
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
             "error": "Internal Server Error",
-            "detail": str(exc) if settings.LOG_LEVEL == "DEBUG" else "An error occurred",
-            "timestamp": datetime.utcnow().isoformat(),
+            "detail": "An unexpected error occurred. Contact your administrator if the problem persists.",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     )
 
@@ -419,8 +493,8 @@ async def general_exception_handler(request: Request, exc: Exception):
 async def root() -> Dict[str, str]:
     """Root endpoint."""
     return {
-        "name": "AI Firewall",
-        "version": "0.1.0-phase1",
+        "name": "AEGIS AI Firewall",
+        "version": "1.0.0-phase2",
         "status": "operational",
         "docs": "/docs",
         "health": "/health"

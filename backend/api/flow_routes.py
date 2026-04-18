@@ -1,12 +1,12 @@
-"""
+﻿"""
 Flow Analysis API Routes - Deep flow inspection with OS fingerprinting,
 IP intelligence, and ML-based categorization with detailed explanations.
 """
 import logging
 import json
 import math
-from typing import Dict, List, Any, Optional
-from datetime import datetime
+from typing import Annotated, Dict, List, Any, Optional
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ router = APIRouter(prefix="/api/v1/flows", tags=["Flow Analysis"])
 
 # Lazy reference to model manager for ML scoring of captured flows
 _ml_manager = None
+_response_engine = None
 
 def _get_ml_manager():
     """Get ML model manager (lazy init to avoid circular import at module load)."""
@@ -36,7 +37,19 @@ def _get_ml_manager():
     return _ml_manager
 
 
-# ── OS Fingerprinting Database ─────────────────────────────────────────
+def _get_response_engine():
+    """Get the adaptive response engine (lazy init)."""
+    global _response_engine
+    if _response_engine is None:
+        try:
+            from response.engine import AdaptiveResponseEngine
+            _response_engine = AdaptiveResponseEngine()
+        except Exception as e:
+            logger.warning(f"Response engine unavailable: {e}")
+    return _response_engine
+
+
+# â”€â”€ OS Fingerprinting Database â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # TTL-based passive OS fingerprinting (p0f-style)
 TTL_OS_MAP = {
     # Default TTL values by OS family
@@ -49,31 +62,31 @@ TTL_OS_MAP = {
 
 # Well-known port -> service mapping with detail
 PORT_SERVICE_MAP = {
-    20: {"service": "FTP-Data", "risk": "medium", "description": "FTP data transfer channel — cleartext, credentials may be exposed"},
-    21: {"service": "FTP", "risk": "medium", "description": "FTP control channel — cleartext authentication"},
-    22: {"service": "SSH", "risk": "low", "description": "Secure Shell — encrypted remote access"},
-    23: {"service": "Telnet", "risk": "high", "description": "Telnet — cleartext remote access, insecure"},
-    25: {"service": "SMTP", "risk": "medium", "description": "Simple Mail Transfer Protocol — email relay"},
-    53: {"service": "DNS", "risk": "low", "description": "Domain Name System — name resolution (possible tunnel vector)"},
-    80: {"service": "HTTP", "risk": "medium", "description": "Hypertext Transfer — unencrypted web traffic"},
-    110: {"service": "POP3", "risk": "medium", "description": "Post Office Protocol — cleartext mail retrieval"},
-    137: {"service": "NetBIOS-NS", "risk": "high", "description": "NetBIOS Name Service — Windows network discovery"},
-    139: {"service": "NetBIOS-SSN", "risk": "high", "description": "NetBIOS Session — legacy Windows file sharing"},
-    143: {"service": "IMAP", "risk": "medium", "description": "Internet Message Access Protocol — mail access"},
-    443: {"service": "HTTPS", "risk": "low", "description": "HTTP over TLS — encrypted web traffic"},
-    445: {"service": "SMB", "risk": "high", "description": "Server Message Block — Windows file sharing (common attack vector)"},
-    993: {"service": "IMAPS", "risk": "low", "description": "IMAP over SSL/TLS — encrypted mail access"},
-    995: {"service": "POP3S", "risk": "low", "description": "POP3 over SSL/TLS — encrypted mail retrieval"},
-    1433: {"service": "MSSQL", "risk": "high", "description": "Microsoft SQL Server — database access"},
+    20: {"service": "FTP-Data", "risk": "medium", "description": "FTP data transfer channel â€” cleartext, credentials may be exposed"},
+    21: {"service": "FTP", "risk": "medium", "description": "FTP control channel â€” cleartext authentication"},
+    22: {"service": "SSH", "risk": "low", "description": "Secure Shell â€” encrypted remote access"},
+    23: {"service": "Telnet", "risk": "high", "description": "Telnet â€” cleartext remote access, insecure"},
+    25: {"service": "SMTP", "risk": "medium", "description": "Simple Mail Transfer Protocol â€” email relay"},
+    53: {"service": "DNS", "risk": "low", "description": "Domain Name System â€” name resolution (possible tunnel vector)"},
+    80: {"service": "HTTP", "risk": "medium", "description": "Hypertext Transfer â€” unencrypted web traffic"},
+    110: {"service": "POP3", "risk": "medium", "description": "Post Office Protocol â€” cleartext mail retrieval"},
+    137: {"service": "NetBIOS-NS", "risk": "high", "description": "NetBIOS Name Service â€” Windows network discovery"},
+    139: {"service": "NetBIOS-SSN", "risk": "high", "description": "NetBIOS Session â€” legacy Windows file sharing"},
+    143: {"service": "IMAP", "risk": "medium", "description": "Internet Message Access Protocol â€” mail access"},
+    443: {"service": "HTTPS", "risk": "low", "description": "HTTP over TLS â€” encrypted web traffic"},
+    445: {"service": "SMB", "risk": "high", "description": "Server Message Block â€” Windows file sharing (common attack vector)"},
+    993: {"service": "IMAPS", "risk": "low", "description": "IMAP over SSL/TLS â€” encrypted mail access"},
+    995: {"service": "POP3S", "risk": "low", "description": "POP3 over SSL/TLS â€” encrypted mail retrieval"},
+    1433: {"service": "MSSQL", "risk": "high", "description": "Microsoft SQL Server â€” database access"},
     1521: {"service": "Oracle", "risk": "high", "description": "Oracle database listener"},
-    3306: {"service": "MySQL", "risk": "high", "description": "MySQL database — should not be exposed externally"},
-    3389: {"service": "RDP", "risk": "high", "description": "Remote Desktop Protocol — common brute-force target"},
-    5432: {"service": "PostgreSQL", "risk": "high", "description": "PostgreSQL database — should not be exposed externally"},
-    5900: {"service": "VNC", "risk": "high", "description": "Virtual Network Computing — remote desktop"},
-    6379: {"service": "Redis", "risk": "critical", "description": "Redis — often unauthenticated, RCE risk"},
-    8080: {"service": "HTTP-Alt", "risk": "medium", "description": "Alternative HTTP — proxy or application server"},
-    8443: {"service": "HTTPS-Alt", "risk": "low", "description": "Alternative HTTPS — application server TLS"},
-    27017: {"service": "MongoDB", "risk": "critical", "description": "MongoDB — often unauthenticated by default"},
+    3306: {"service": "MySQL", "risk": "high", "description": "MySQL database â€” should not be exposed externally"},
+    3389: {"service": "RDP", "risk": "high", "description": "Remote Desktop Protocol â€” common brute-force target"},
+    5432: {"service": "PostgreSQL", "risk": "high", "description": "PostgreSQL database â€” should not be exposed externally"},
+    5900: {"service": "VNC", "risk": "high", "description": "Virtual Network Computing â€” remote desktop"},
+    6379: {"service": "Redis", "risk": "critical", "description": "Redis â€” often unauthenticated, RCE risk"},
+    8080: {"service": "HTTP-Alt", "risk": "medium", "description": "Alternative HTTP â€” proxy or application server"},
+    8443: {"service": "HTTPS-Alt", "risk": "low", "description": "Alternative HTTPS â€” application server TLS"},
+    27017: {"service": "MongoDB", "risk": "critical", "description": "MongoDB â€” often unauthenticated by default"},
 }
 
 # Flow classification explanations keyed by category
@@ -87,170 +100,170 @@ CATEGORY_EXPLANATIONS: Dict[str, Dict[str, Any]] = {
     },
     "RECONNAISSANCE": {
         "summary": "Network scanning or enumeration activity",
-        "detail": "This flow displays patterns typical of network reconnaissance — systematic probing of ports or hosts to map the attack surface. Characteristics include sequential port targeting, minimal payload per connection, and rapid connection cycling. This is often the first stage of a multi-phase attack.",
+        "detail": "This flow displays patterns typical of network reconnaissance â€” systematic probing of ports or hosts to map the attack surface. Characteristics include sequential port targeting, minimal payload per connection, and rapid connection cycling. This is often the first stage of a multi-phase attack.",
         "indicators": ["Sequential port probing", "Minimal payloads", "Rapid SYN/RST cycling", "Wide target range"],
-        "mitre_tactics": ["TA0043 — Reconnaissance", "T1046 — Network Service Scanning"],
+        "mitre_tactics": ["TA0043 â€” Reconnaissance", "T1046 â€” Network Service Scanning"],
         "risk_level": "medium",
     },
     "DENIAL_OF_SERVICE": {
         "summary": "Volumetric or protocol-based denial of service",
-        "detail": "This flow exhibits denial-of-service characteristics — extremely high packet rates, asymmetric traffic volumes, or protocol abuse patterns (SYN floods, UDP amplification). The intent is to exhaust target resources and disrupt service availability.",
+        "detail": "This flow exhibits denial-of-service characteristics â€” extremely high packet rates, asymmetric traffic volumes, or protocol abuse patterns (SYN floods, UDP amplification). The intent is to exhaust target resources and disrupt service availability.",
         "indicators": ["Extreme packet rate", "Traffic volume asymmetry", "SYN flood pattern", "Amplification signatures"],
-        "mitre_tactics": ["TA0040 — Impact", "T1498 — Network Denial of Service", "T1499 — Endpoint Denial of Service"],
+        "mitre_tactics": ["TA0040 â€” Impact", "T1498 â€” Network Denial of Service", "T1499 â€” Endpoint Denial of Service"],
         "risk_level": "critical",
     },
     "EXPLOITATION": {
         "summary": "Attempted exploitation of known vulnerabilities",
-        "detail": "This flow contains patterns matching known exploit signatures — shellcode delivery, buffer overflow attempts, or CVE-specific payload patterns. The payload entropy and structure suggest an attempt to execute code on the target system.",
+        "detail": "This flow contains patterns matching known exploit signatures â€” shellcode delivery, buffer overflow attempts, or CVE-specific payload patterns. The payload entropy and structure suggest an attempt to execute code on the target system.",
         "indicators": ["High payload entropy", "Shellcode signatures", "CVE pattern match", "Unusual payload structure"],
-        "mitre_tactics": ["TA0002 — Execution", "T1203 — Exploitation for Client Execution", "T1190 — Exploit Public-Facing Application"],
+        "mitre_tactics": ["TA0002 â€” Execution", "T1203 â€” Exploitation for Client Execution", "T1190 â€” Exploit Public-Facing Application"],
         "risk_level": "critical",
     },
     "EXFILTRATION": {
         "summary": "Data exfiltration or staging activity",
-        "detail": "This flow shows signs of data exfiltration — large outbound transfers to external IPs, DNS tunneling patterns (high query volume with encoded subdomains), or use of non-standard ports for data transfer. Outbound byte volume significantly exceeds inbound, suggesting data extraction.",
+        "detail": "This flow shows signs of data exfiltration â€” large outbound transfers to external IPs, DNS tunneling patterns (high query volume with encoded subdomains), or use of non-standard ports for data transfer. Outbound byte volume significantly exceeds inbound, suggesting data extraction.",
         "indicators": ["Large outbound volume", "DNS tunneling pattern", "Non-standard port usage", "Encoded payloads"],
-        "mitre_tactics": ["TA0010 — Exfiltration", "T1048 — Exfiltration Over Alternative Protocol", "T1041 — Exfiltration Over C2 Channel"],
+        "mitre_tactics": ["TA0010 â€” Exfiltration", "T1048 â€” Exfiltration Over Alternative Protocol", "T1041 â€” Exfiltration Over C2 Channel"],
         "risk_level": "critical",
     },
     "C2_COMMUNICATION": {
         "summary": "Command-and-control beacon or channel",
-        "detail": "This flow exhibits command-and-control communication patterns — regular periodic beaconing (consistent inter-arrival times), small fixed-size packets, communication with known-bad or uncategorized external IPs. This may indicate a compromised host receiving instructions from an attacker.",
+        "detail": "This flow exhibits command-and-control communication patterns â€” regular periodic beaconing (consistent inter-arrival times), small fixed-size packets, communication with known-bad or uncategorized external IPs. This may indicate a compromised host receiving instructions from an attacker.",
         "indicators": ["Periodic beaconing", "Fixed packet sizes", "External destination", "Low entropy commands"],
-        "mitre_tactics": ["TA0011 — Command and Control", "T1071 — Application Layer Protocol", "T1573 — Encrypted Channel"],
+        "mitre_tactics": ["TA0011 â€” Command and Control", "T1071 â€” Application Layer Protocol", "T1573 â€” Encrypted Channel"],
         "risk_level": "high",
     },
     "LATERAL_MOVEMENT": {
         "summary": "Internal host-to-host lateral movement",
-        "detail": "This flow shows lateral movement characteristics — internal-to-internal traffic using administrative protocols (SMB, RDP, WinRM, SSH), credential relay patterns, or Kerberos ticket manipulation. An attacker is likely pivoting between hosts to expand access.",
+        "detail": "This flow shows lateral movement characteristics â€” internal-to-internal traffic using administrative protocols (SMB, RDP, WinRM, SSH), credential relay patterns, or Kerberos ticket manipulation. An attacker is likely pivoting between hosts to expand access.",
         "indicators": ["Internal-to-internal traffic", "Admin protocol usage", "Credential relay pattern", "Sequential host targeting"],
-        "mitre_tactics": ["TA0008 — Lateral Movement", "T1021 — Remote Services", "T1550 — Use Alternate Authentication Material"],
+        "mitre_tactics": ["TA0008 â€” Lateral Movement", "T1021 â€” Remote Services", "T1550 â€” Use Alternate Authentication Material"],
         "risk_level": "high",
     },
     "BRUTE_FORCE": {
         "summary": "Credential guessing or authentication abuse",
-        "detail": "This flow contains brute-force attack patterns — high-frequency authentication attempts to a single service, dictionary-based credential guessing, or credential-stuffing activity. Multiple failed connections followed by retries targeting SSH, RDP, FTP, or web login endpoints.",
+        "detail": "This flow contains brute-force attack patterns â€” high-frequency authentication attempts to a single service, dictionary-based credential guessing, or credential-stuffing activity. Multiple failed connections followed by retries targeting SSH, RDP, FTP, or web login endpoints.",
         "indicators": ["High auth attempt rate", "Repeated connection resets", "Single-port targeting", "Credential cycling"],
-        "mitre_tactics": ["TA0006 — Credential Access", "T1110 — Brute Force", "T1110.001 — Password Guessing"],
+        "mitre_tactics": ["TA0006 â€” Credential Access", "T1110 â€” Brute Force", "T1110.001 â€” Password Guessing"],
         "risk_level": "high",
     },
     "WEB_ATTACK": {
         "summary": "Web application attack (SQLi, XSS, path traversal)",
-        "detail": "This flow targets web application vulnerabilities — SQL injection payloads, cross-site scripting vectors, path traversal sequences, or remote file inclusion attempts detected in HTTP traffic. Payloads contain characteristic attack strings embedded in parameters or headers.",
+        "detail": "This flow targets web application vulnerabilities â€” SQL injection payloads, cross-site scripting vectors, path traversal sequences, or remote file inclusion attempts detected in HTTP traffic. Payloads contain characteristic attack strings embedded in parameters or headers.",
         "indicators": ["SQL injection patterns", "XSS payload vectors", "Path traversal sequences", "Encoded attack strings"],
-        "mitre_tactics": ["TA0001 — Initial Access", "T1190 — Exploit Public-Facing Application"],
+        "mitre_tactics": ["TA0001 â€” Initial Access", "T1190 â€” Exploit Public-Facing Application"],
         "risk_level": "high",
     },
     "INSIDER_THREAT": {
         "summary": "Policy violation or suspicious internal activity",
-        "detail": "This flow exhibits insider threat indicators — authorized users accessing resources outside their normal pattern, unusual data access volumes, off-hours activity, or policy-violating protocol usage. While the credentials are valid, the behavior deviates from the established baseline.",
+        "detail": "This flow exhibits insider threat indicators â€” authorized users accessing resources outside their normal pattern, unusual data access volumes, off-hours activity, or policy-violating protocol usage. While the credentials are valid, the behavior deviates from the established baseline.",
         "indicators": ["Baseline deviation", "Off-hours activity", "Unusual data volume", "Policy violation"],
-        "mitre_tactics": ["TA0010 — Exfiltration", "T1078 — Valid Accounts"],
+        "mitre_tactics": ["TA0010 â€” Exfiltration", "T1078 â€” Valid Accounts"],
         "risk_level": "medium",
     },
     # CIC-IDS2017 labels mapping
     "DDoS": {
         "summary": "Distributed Denial of Service attack",
-        "detail": "Volumetric DDoS attack detected — traffic from this flow matches known DDoS patterns from the CIC-IDS2017 dataset, including SYN/UDP/HTTP floods with extreme packet rates designed to overwhelm target infrastructure.",
+        "detail": "Volumetric DDoS attack detected â€” traffic from this flow matches known DDoS patterns from the CIC-IDS2017 dataset, including SYN/UDP/HTTP floods with extreme packet rates designed to overwhelm target infrastructure.",
         "indicators": ["Extreme packet rate", "Volumetric flood", "Multi-vector attack", "Source spoofing"],
-        "mitre_tactics": ["T1498 — Network Denial of Service"],
+        "mitre_tactics": ["T1498 â€” Network Denial of Service"],
         "risk_level": "critical",
     },
     "PortScan": {
         "summary": "Port scanning reconnaissance",
-        "detail": "Systematic port scan detected — sequential or randomized probing of ports to identify open services. Matches SYN scan, FIN scan, or XMAS scan patterns from the CIC-IDS2017 dataset.",
+        "detail": "Systematic port scan detected â€” sequential or randomized probing of ports to identify open services. Matches SYN scan, FIN scan, or XMAS scan patterns from the CIC-IDS2017 dataset.",
         "indicators": ["Sequential port targeting", "SYN-only packets", "No payload", "Rapid cycling"],
-        "mitre_tactics": ["T1046 — Network Service Scanning"],
+        "mitre_tactics": ["T1046 â€” Network Service Scanning"],
         "risk_level": "medium",
     },
     "FTP-Patator": {
         "summary": "FTP brute-force credential attack",
-        "detail": "FTP brute-force attack using the Patator tool — high-frequency login attempts with dictionary-based credential cycling targeting the FTP service (port 21). Each attempt uses a different username/password combination.",
+        "detail": "FTP brute-force attack using the Patator tool â€” high-frequency login attempts with dictionary-based credential cycling targeting the FTP service (port 21). Each attempt uses a different username/password combination.",
         "indicators": ["Port 21 targeting", "Rapid auth cycling", "Dictionary attack pattern", "Connection reset loops"],
-        "mitre_tactics": ["T1110.001 — Password Guessing"],
+        "mitre_tactics": ["T1110.001 â€” Password Guessing"],
         "risk_level": "high",
     },
     "SSH-Patator": {
         "summary": "SSH brute-force credential attack",
-        "detail": "SSH brute-force attack using the Patator tool — automated credential guessing against SSH service (port 22). Characterized by high-frequency connection attempts with varying credentials.",
+        "detail": "SSH brute-force attack using the Patator tool â€” automated credential guessing against SSH service (port 22). Characterized by high-frequency connection attempts with varying credentials.",
         "indicators": ["Port 22 targeting", "Rapid auth cycling", "Automated tool signature", "Connection reset loops"],
-        "mitre_tactics": ["T1110.001 — Password Guessing"],
+        "mitre_tactics": ["T1110.001 â€” Password Guessing"],
         "risk_level": "high",
     },
     "Bot": {
         "summary": "Botnet command-and-control traffic",
-        "detail": "Botnet traffic detected — periodic beaconing patterns and command-channel communication consistent with known botnet protocols. The infected host is communicating with a C2 server for instructions.",
+        "detail": "Botnet traffic detected â€” periodic beaconing patterns and command-channel communication consistent with known botnet protocols. The infected host is communicating with a C2 server for instructions.",
         "indicators": ["Periodic beaconing", "C2 channel", "Automated behavior", "Known bot signatures"],
-        "mitre_tactics": ["T1071 — Application Layer Protocol", "T1573 — Encrypted Channel"],
+        "mitre_tactics": ["T1071 â€” Application Layer Protocol", "T1573 â€” Encrypted Channel"],
         "risk_level": "high",
     },
     "Infiltration": {
         "summary": "Network infiltration and persistence",
-        "detail": "Infiltration activity detected — an attacker has gained initial access and is establishing persistence, conducting internal reconnaissance, or staging tools. Traffic patterns show post-exploitation behavior.",
+        "detail": "Infiltration activity detected â€” an attacker has gained initial access and is establishing persistence, conducting internal reconnaissance, or staging tools. Traffic patterns show post-exploitation behavior.",
         "indicators": ["Post-exploitation behavior", "Tool staging", "Internal recon", "Persistence mechanisms"],
-        "mitre_tactics": ["T1059 — Command and Scripting Interpreter", "T1105 — Ingress Tool Transfer"],
+        "mitre_tactics": ["T1059 â€” Command and Scripting Interpreter", "T1105 â€” Ingress Tool Transfer"],
         "risk_level": "critical",
     },
     "DoS Hulk": {
         "summary": "HTTP GET/POST flood (HULK tool)",
-        "detail": "HTTP denial-of-service using the HULK tool — generates unique, obfuscated HTTP requests to bypass caching and exhaust web server resources. Each request uses randomized URLs, referrers, and user-agents.",
+        "detail": "HTTP denial-of-service using the HULK tool â€” generates unique, obfuscated HTTP requests to bypass caching and exhaust web server resources. Each request uses randomized URLs, referrers, and user-agents.",
         "indicators": ["HTTP flood", "Randomized requests", "Cache bypass", "Resource exhaustion"],
-        "mitre_tactics": ["T1499.002 — Service Exhaustion Flood"],
+        "mitre_tactics": ["T1499.002 â€” Service Exhaustion Flood"],
         "risk_level": "critical",
     },
     "DoS GoldenEye": {
         "summary": "HTTP Keep-Alive flood (GoldenEye tool)",
-        "detail": "HTTP denial-of-service using the GoldenEye tool — exploits HTTP Keep-Alive to hold connections open, consuming server connection pool resources with minimal bandwidth.",
+        "detail": "HTTP denial-of-service using the GoldenEye tool â€” exploits HTTP Keep-Alive to hold connections open, consuming server connection pool resources with minimal bandwidth.",
         "indicators": ["Keep-Alive abuse", "Connection exhaustion", "Low bandwidth", "Slow-rate attack"],
-        "mitre_tactics": ["T1499.002 — Service Exhaustion Flood"],
+        "mitre_tactics": ["T1499.002 â€” Service Exhaustion Flood"],
         "risk_level": "critical",
     },
     "DoS Slowloris": {
         "summary": "Slow-rate HTTP DoS (Slowloris)",
-        "detail": "Slowloris denial-of-service detected — sends partial HTTP headers at very slow rates to keep connections open indefinitely, exhausting the web server's connection limit with minimal bandwidth.",
+        "detail": "Slowloris denial-of-service detected â€” sends partial HTTP headers at very slow rates to keep connections open indefinitely, exhausting the web server's connection limit with minimal bandwidth.",
         "indicators": ["Partial HTTP headers", "Very slow transfer", "Connection holding", "Minimal bandwidth"],
-        "mitre_tactics": ["T1499.001 — OS Exhaustion Flood"],
+        "mitre_tactics": ["T1499.001 â€” OS Exhaustion Flood"],
         "risk_level": "high",
     },
     "DoS slowhttptest": {
         "summary": "Slow HTTP POST/READ attack",
-        "detail": "Slow HTTP attack detected — sends HTTP POST data or reads responses at extremely slow rates to hold server connections open, similar to Slowloris but targeting different HTTP mechanisms.",
+        "detail": "Slow HTTP attack detected â€” sends HTTP POST data or reads responses at extremely slow rates to hold server connections open, similar to Slowloris but targeting different HTTP mechanisms.",
         "indicators": ["Slow POST body", "Slow READ", "Connection holding", "Thread exhaustion"],
-        "mitre_tactics": ["T1499.001 — OS Exhaustion Flood"],
+        "mitre_tactics": ["T1499.001 â€” OS Exhaustion Flood"],
         "risk_level": "high",
     },
     "Heartbleed": {
         "summary": "OpenSSL Heartbleed exploitation (CVE-2014-0160)",
-        "detail": "Heartbleed exploitation attempt detected — malformed TLS heartbeat requests designed to read up to 64KB of server memory, potentially exposing private keys, session tokens, and credentials.",
+        "detail": "Heartbleed exploitation attempt detected â€” malformed TLS heartbeat requests designed to read up to 64KB of server memory, potentially exposing private keys, session tokens, and credentials.",
         "indicators": ["Malformed heartbeat", "Memory disclosure", "TLS exploitation", "CVE-2014-0160"],
-        "mitre_tactics": ["T1190 — Exploit Public-Facing Application"],
+        "mitre_tactics": ["T1190 â€” Exploit Public-Facing Application"],
         "risk_level": "critical",
     },
-    "Web Attack – Brute Force": {
+    "Web Attack â€“ Brute Force": {
         "summary": "Web login brute-force attack",
-        "detail": "HTTP-based brute-force attack targeting web authentication endpoints — high-frequency POST requests to login forms with varying credentials.",
+        "detail": "HTTP-based brute-force attack targeting web authentication endpoints â€” high-frequency POST requests to login forms with varying credentials.",
         "indicators": ["Login endpoint targeting", "Credential cycling", "HTTP POST flood", "Auth failure responses"],
-        "mitre_tactics": ["T1110 — Brute Force"],
+        "mitre_tactics": ["T1110 â€” Brute Force"],
         "risk_level": "high",
     },
-    "Web Attack – XSS": {
+    "Web Attack â€“ XSS": {
         "summary": "Cross-Site Scripting attack",
-        "detail": "XSS attack detected — HTTP requests containing JavaScript injection payloads in parameters, headers, or body. Attempts to execute malicious scripts in victim browsers for session hijacking or data theft.",
+        "detail": "XSS attack detected â€” HTTP requests containing JavaScript injection payloads in parameters, headers, or body. Attempts to execute malicious scripts in victim browsers for session hijacking or data theft.",
         "indicators": ["Script injection", "HTML entity encoding", "Event handler injection", "DOM manipulation"],
-        "mitre_tactics": ["T1189 — Drive-by Compromise"],
+        "mitre_tactics": ["T1189 â€” Drive-by Compromise"],
         "risk_level": "high",
     },
-    "Web Attack – Sql Injection": {
+    "Web Attack â€“ Sql Injection": {
         "summary": "SQL Injection attack",
-        "detail": "SQL injection attack detected — HTTP requests containing SQL syntax injection payloads attempting to manipulate database queries. May lead to data exfiltration, authentication bypass, or remote code execution.",
+        "detail": "SQL injection attack detected â€” HTTP requests containing SQL syntax injection payloads attempting to manipulate database queries. May lead to data exfiltration, authentication bypass, or remote code execution.",
         "indicators": ["SQL syntax in parameters", "UNION SELECT", "Boolean-based blind", "Time-based blind"],
-        "mitre_tactics": ["T1190 — Exploit Public-Facing Application"],
+        "mitre_tactics": ["T1190 â€” Exploit Public-Facing Application"],
         "risk_level": "critical",
     },
 }
 
 
-# ── Response Models ────────────────────────────────────────────────────
+# â”€â”€ Response Models â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class OSFingerprint(BaseModel):
     os_family: str
@@ -315,7 +328,7 @@ class FlowAnalysis(BaseModel):
     src_port: int
     dst_port: int
     protocol: str
-    app_protocol: Optional[str]
+    app_protocol: Optional[str] = None
     packets_sent: int
     packets_received: int
     bytes_sent: int
@@ -330,12 +343,15 @@ class FlowAnalysis(BaseModel):
     dst_os: OSFingerprint
     src_intel: IPIntelligence
     dst_intel: IPIntelligence
-    src_service: Optional[ServiceInfo]
-    dst_service: Optional[ServiceInfo]
+    src_service: Optional[ServiceInfo] = None
+    dst_service: Optional[ServiceInfo] = None
     classification: str
     threat_score: float
     category_detail: CategoryDetail
     otx: Optional[OTXEnrichment] = None
+    # Response action from the adaptive response engine
+    response_action: Optional[str] = None
+    response_reason: Optional[str] = None
     # Computed metrics
     packet_rate: float
     byte_rate: float
@@ -351,7 +367,7 @@ class FlowListResponse(BaseModel):
     page_size: int
 
 
-# ── Helper Functions ───────────────────────────────────────────────────
+# â”€â”€ Helper Functions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def fingerprint_os(ttl: Optional[int]) -> OSFingerprint:
     """Passive OS fingerprint from TTL value."""
@@ -447,7 +463,7 @@ def lookup_service(port: int) -> Optional[ServiceInfo]:
     if 49152 <= port <= 65535:
         return ServiceInfo(port=port, service="Ephemeral", risk="low", description="Dynamic/ephemeral client port")
     if 1024 < port <= 49151:
-        return ServiceInfo(port=port, service="Registered", risk="info", description=f"Registered port {port} — application-specific")
+        return ServiceInfo(port=port, service="Registered", risk="info", description=f"Registered port {port} â€” application-specific")
     return None
 
 
@@ -509,18 +525,18 @@ def _get_redis():
     )
 
 
-# ── Endpoints ──────────────────────────────────────────────────────────
+# â”€â”€ Endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.get("", response_model=FlowListResponse)
 async def list_flows(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
-    src_ip: Optional[str] = Query(None),
-    dst_ip: Optional[str] = Query(None),
-    classification: Optional[str] = Query(None),
-    min_score: Optional[float] = Query(None, ge=0, le=1),
-    protocol: Optional[str] = Query(None),
-    api_key: str = Depends(get_api_key),
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 50,
+    src_ip: Annotated[Optional[str], Query()] = None,
+    dst_ip: Annotated[Optional[str], Query()] = None,
+    classification: Annotated[Optional[str], Query()] = None,
+    min_score: Annotated[Optional[float], Query(ge=0, le=1)] = None,
+    protocol: Annotated[Optional[str], Query()] = None,
+    api_key: Annotated[str, Depends(get_api_key)] = "",
 ):
     """List captured flows with enrichment. Reads from Redis capture stream."""
     try:
@@ -568,7 +584,7 @@ async def list_flows(
                                 'duration': dur,
                                 'packets': pkts_s + pkts_r,
                                 'bytes': bs + br_,
-                                'timestamp': datetime.utcnow().timestamp(),
+                                'timestamp': datetime.now(timezone.utc).timestamp(),
                             }
                             ml_result = mgr.score_flow(flow_dict)
                             score = ml_result.get('ensemble_threat_score', score)
@@ -587,7 +603,7 @@ async def list_flows(
                                     "confidence": cls_info.get('confidence', 0.0) if cls_info else 0.0,
                                     "src_ip": src,
                                     "dst_ip": dst,
-                                    "timestamp": datetime.utcnow().isoformat(),
+                                    "timestamp": datetime.now(timezone.utc).isoformat(),
                                 })
                             except Exception:
                                 pass
@@ -619,6 +635,24 @@ async def list_flows(
                 if otx_data.reclassification_hint:
                     classification_val = otx_data.reclassification_hint
 
+                # Adaptive Response Engine decision
+                resp_action = None
+                resp_reason = None
+                re = _get_response_engine()
+                if re:
+                    try:
+                        decision = re.decide(
+                            classification=classification_val,
+                            confidence=score,
+                            src_ip=src,
+                            dst_ip=dst,
+                            dst_port=dp,
+                        )
+                        resp_action = decision.get("action")
+                        resp_reason = decision.get("reason")
+                    except Exception as re_err:
+                        logger.debug(f"Response engine decision skipped: {re_err}")
+
                 analysis = FlowAnalysis(
                     flow_id=entry_id,
                     flow_key=f"{src}:{sp}->{dst}:{dp}:{proto}",
@@ -647,12 +681,14 @@ async def list_flows(
                     threat_score=score,
                     category_detail=get_category_detail(classification_val),
                     otx=otx_data,
+                    response_action=resp_action,
+                    response_reason=resp_reason,
                     packet_rate=round(total_pkts / max(dur, 0.001), 2),
                     byte_rate=round(total_bytes / max(dur, 0.001), 2),
                     avg_pkt_size_fwd=round(bs / max(pkts_s, 1), 1),
                     avg_pkt_size_rev=round(br_ / max(pkts_r, 1), 1),
                     bytes_ratio=round(bs / max(total_bytes, 1), 3),
-                    timestamp=datetime.utcnow().isoformat(),
+                    timestamp=datetime.now(timezone.utc).isoformat(),
                 )
                 flows.append(analysis)
             except Exception as e:
@@ -678,18 +714,18 @@ async def list_flows(
 
 
 @router.get("/categories", response_model=Dict[str, CategoryDetail])
-async def list_categories(api_key: str = Depends(get_api_key)):
+async def list_categories(api_key: Annotated[str, Depends(get_api_key)] = ""):
     """List all flow categories with detailed explanations."""
     return {k: CategoryDetail(category=k, **v) for k, v in CATEGORY_EXPLANATIONS.items()}
 
 
 @router.get("/os-fingerprints")
-async def get_os_database(api_key: str = Depends(get_api_key)):
+async def get_os_database(api_key: Annotated[str, Depends(get_api_key)] = ""):
     """Get the OS fingerprinting TTL database."""
     return {str(k): v for k, v in TTL_OS_MAP.items()}
 
 
-# ── Demo Data Generator ────────────────────────────────────────────────
+# â”€â”€ Demo Data Generator â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 import random
 import hashlib
@@ -759,7 +795,7 @@ def _generate_demo_flows(page, page_size, src_ip_filter, dst_ip_filter, cls_filt
 
         fid = hashlib.sha256(f"flow-{i}".encode()).hexdigest()[:16]
 
-        # OTX enrichment (also for demo flows — will use live OTX if enabled)
+        # OTX enrichment (also for demo flows â€” will use live OTX if enabled)
         otx_data = enrich_with_otx(src, dst, score, cls)
         if otx_data.score_adjustment > 0:
             score = min(score + otx_data.score_adjustment, 1.0)
@@ -780,8 +816,8 @@ def _generate_demo_flows(page, page_size, src_ip_filter, dst_ip_filter, cls_filt
             bytes_sent=bs,
             bytes_received=br_,
             duration_seconds=round(dur, 3),
-            first_seen=(datetime.utcnow()).isoformat(),
-            last_seen=(datetime.utcnow()).isoformat(),
+            first_seen=(datetime.now(timezone.utc)).isoformat(),
+            last_seen=(datetime.now(timezone.utc)).isoformat(),
             state=random.choice(["ESTABLISHED", "CLOSED", "TIMEOUT"]),
             tcp_flags=flags,
             src_os=fingerprint_os(src_ttl),
@@ -799,7 +835,7 @@ def _generate_demo_flows(page, page_size, src_ip_filter, dst_ip_filter, cls_filt
             avg_pkt_size_fwd=round(bs / max(pkts_s, 1), 1),
             avg_pkt_size_rev=round(br_ / max(pkts_r, 1), 1),
             bytes_ratio=round(bs / max(total_bytes, 1), 3),
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
         ))
 
     start = (page - 1) * page_size
