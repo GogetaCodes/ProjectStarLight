@@ -1,9 +1,10 @@
-"""
+﻿"""
 YARA Rule Management - Wrapper for YARA pattern matching.
 Handles compilation, caching, and efficient matching of binary/payload patterns.
 """
 import logging
 import threading
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 import os
 
@@ -132,7 +133,7 @@ class YaraRuleManager:
             with self._lock:
                 self.rules_by_name[rule_name] = {
                     'file_path': file_path,
-                    'loaded_at': __import__('datetime').datetime.utcnow().isoformat(),
+                    'loaded_at': datetime.now(timezone.utc).isoformat(),
                     'enabled': True
                 }
 
@@ -163,7 +164,7 @@ class YaraRuleManager:
             with self._lock:
                 self.rules_by_name[rule_name] = {
                     'inline': True,
-                    'loaded_at': __import__('datetime').datetime.utcnow().isoformat(),
+                    'loaded_at': datetime.now(timezone.utc).isoformat(),
                     'enabled': True
                 }
 

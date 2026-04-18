@@ -4,7 +4,7 @@ Network flow tracking - reassembles TCP streams and tracks bidirectional session
 import logging
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 
 from .packet_capture import PacketMetadata
@@ -59,7 +59,7 @@ class NetworkFlow:
 
     def update_from_packet(self, metadata: PacketMetadata, direction: str = "forward") -> None:
         """Update flow statistics from packet metadata."""
-        self.last_seen = datetime.utcnow()
+        self.last_seen = datetime.now(timezone.utc)
         self.duration_seconds = (self.last_seen - self.first_seen).total_seconds()
 
         if direction == "forward":
@@ -233,7 +233,7 @@ class FlowTracker:
 
     def _cleanup_old_flows(self) -> None:
         """Remove timed out and terminated flows when reaching max capacity."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         timeout_delta = timedelta(seconds=self.timeout_seconds)
 
         to_remove = [

@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import numpy as np
 from ml.explainability_engine import ExplainabilityEngine
 from api.auth import get_api_key
@@ -180,13 +180,13 @@ async def explain_batch(
             explanations.append({
                 'flow_key': flow_req.flow_key,
                 'error': str(e),
-                'timestamp': datetime.utcnow().isoformat()
+                'timestamp': datetime.now(timezone.utc).isoformat()
             })
 
     return {
         'explanations': explanations,
         'count': len(explanations),
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': datetime.now(timezone.utc).isoformat()
     }
 
 
@@ -294,7 +294,7 @@ async def explainability_health(
         'payload_available': explainability_engine.payload_analyzer is not None,
         'behavioral_available': explainability_engine.behavioral_analyzer is not None,
         'anomaly_available': explainability_engine.anomaly_detector is not None,
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': datetime.now(timezone.utc).isoformat()
     }
 
     # Check if classifier has SHAP explainer

@@ -65,6 +65,7 @@ services:
     container_name: ai-firewall-capture
     network_mode: host
     environment:
+      # With network_mode: host, 127.0.0.1 reaches Redis via its published host port
       REDIS_HOST: 127.0.0.1
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}

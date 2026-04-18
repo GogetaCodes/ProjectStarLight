@@ -4,7 +4,7 @@ Tests: decision hierarchy, fail-closed behavior, policy rules, honeypot routing,
        threat-intel overrides, severity mapping, statistics.
 """
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from response.engine import (
     AdaptiveResponseEngine,
@@ -183,7 +183,7 @@ class TestPolicyRules:
             match_criteria={"classification": "RECON"},
             action=ResponseAction.DROP,
             confidence_threshold=0.0,
-            expiry=datetime.utcnow() - timedelta(hours=1),
+            expiry=datetime.now(timezone.utc) - timedelta(hours=1),
         )
         engine.add_rule(rule)
         d = engine.decide("10.0.0.1:80→10.0.0.2:50000", "RECON", 0.50)

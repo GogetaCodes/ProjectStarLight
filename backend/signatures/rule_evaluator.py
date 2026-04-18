@@ -4,7 +4,7 @@ Provides flexible rule evaluation logic for custom threat detection.
 """
 import logging
 from typing import Dict, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 import re
 
@@ -36,7 +36,7 @@ class EventTracker:
             self.events.pop(0)
 
         # Trim old source events
-        cutoff = datetime.utcnow() - timedelta(hours=24)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         for ip in self.by_source:
             self.by_source[ip] = [e for e in self.by_source[ip] if e['timestamp'] > cutoff]
 
@@ -45,14 +45,14 @@ class EventTracker:
         events = self.by_source.get(source_ip, [])
 
         if within_seconds:
-            cutoff = datetime.utcnow() - timedelta(seconds=within_seconds)
+            cutoff = datetime.now(timezone.utc) - timedelta(seconds=within_seconds)
             events = [e for e in events if e['timestamp'] > cutoff]
 
         return events
 
     def get_recent_events(self, event_type: str, within_seconds: int = 60) -> List[Dict]:
         """Get recent events of a specific type."""
-        cutoff = datetime.utcnow() - timedelta(seconds=within_seconds)
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=within_seconds)
         return [e for e in self.events if e['type'] == event_type and e['timestamp'] > cutoff]
 
 
@@ -139,7 +139,7 @@ class RuleEvaluator:
         days = rule_def.get('days', None)
         alert_within = rule_def.get('alert_within', True)
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         current_hour = now.hour
         current_day = now.strftime('%A')
 
@@ -213,7 +213,7 @@ class RuleEvaluator:
 
     def record_event(self, event_type: str, source_ip: str, data: Dict = None):
         """Record an event for threshold/sequence rule evaluation."""
-        self.event_tracker.add_event(event_type, source_ip, datetime.utcnow(), data)
+        self.event_tracker.add_event(event_type, source_ip, datetime.now(timezone.utc), data)
 
     @staticmethod
     def _contains_sequence(haystack: List[str], needle: List[str]) -> bool:

@@ -4,7 +4,7 @@ Combines SHAP values, attention heatmaps, behavioral factors into comprehensive 
 """
 import logging
 from typing import Dict, List, Optional, Any
-from datetime import datetime
+from datetime import datetime, timezone
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ class ExplainabilityEngine:
         """
         explanation = {
             'flow_key': flow_key or 'unknown',
-            'timestamp': datetime.utcnow().isoformat(),
+            'timestamp': datetime.now(timezone.utc).isoformat(),
             'ensemble_threat_score': threat_score_result.get('ensemble_threat_score', 0),
             'recommended_action': threat_score_result.get('recommended_action', 'UNKNOWN'),
             'explainability': {}
@@ -251,7 +251,7 @@ class ExplainabilityEngine:
                 return {
                     'method': 'XGBoost Tree Importance',
                     'feature_importances': feature_importance,
-                    'timestamp': datetime.utcnow().isoformat()
+                    'timestamp': datetime.now(timezone.utc).isoformat()
                 }
         except Exception as e:
             logger.error(f"Feature importance generation failed: {e}")

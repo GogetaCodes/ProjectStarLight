@@ -70,7 +70,7 @@ _models_loaded = False
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup and shutdown."""
-    # Startup â€” validate required configuration
+    # Startup — validate required configuration
     validate_required_settings()
     logger.info("AI Firewall backend starting...")
     gpu_status = gpu_manager.get_status()
@@ -111,7 +111,7 @@ app = FastAPI(
     redoc_url=None,
 )
 
-# CORS middleware â€” restrict to configured origins
+# CORS middleware — restrict to configured origins
 _cors_origins_raw = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
 CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_origins_raw.split(",") if o.strip()]
 
@@ -133,7 +133,7 @@ async def security_headers_middleware(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "0"  # Disabled per OWASP â€” rely on CSP instead
+    response.headers["X-XSS-Protection"] = "0"  # Disabled per OWASP — rely on CSP instead
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Cache-Control"] = "no-store"
@@ -308,7 +308,7 @@ async def health_check() -> HealthCheckResponse:
 async def get_gpu_status(api_key: str = Depends(verify_api_key_header)) -> GPUStatusResponse:
     """Get GPU status and metrics."""
     gpu_monitor = get_gpu_monitor()
-    metrics = gpu_monitor.get_gpu_status(gpu_manager.settings.GPU_DEVICE_ID)
+    metrics = gpu_monitor.get_gpu_status(settings.GPU_DEVICE_ID)
 
     return GPUStatusResponse(
         cuda_available=gpu_manager.cuda_available,
@@ -472,7 +472,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 
 @app.exception_handler(Exception)
 async def general_exception_handler(request: Request, exc: Exception):
-    """General exception handler â€” never leaks internal details."""
+    """General exception handler — never leaks internal details."""
     logger.error(f"Unhandled exception on {request.method} {request.url.path}: {type(exc).__name__}", exc_info=True)
 
     return JSONResponse(

@@ -5,7 +5,7 @@ Hybrid threat detection combining known signatures with ML models.
 import logging
 import os
 from typing import Dict, List, Optional, Any
-from datetime import datetime
+from datetime import datetime, timezone
 import re
 import ipaddress
 
@@ -328,7 +328,7 @@ class SignatureEngine:
 
         elif rule_type == 'time_based':
             # Time-based rule: alert if in specific time window
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             start_hour = rule.get('rule_definition', {}).get('start_hour', 0)
             end_hour = rule.get('rule_definition', {}).get('end_hour', 23)
             current_hour = now.hour
@@ -405,5 +405,5 @@ class SignatureEngine:
             'snort_rules_enabled': sum(1 for r in self.snort_rules if r.enabled),
             'yara_rules_loaded': len(self.yara_rules),
             'custom_rules_loaded': len(self.custom_rules),
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }

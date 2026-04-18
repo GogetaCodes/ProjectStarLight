@@ -10,7 +10,7 @@ from typing import Dict, List, Tuple, Optional
 from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import classification_report, confusion_matrix, f1_score
 import joblib
-from datetime import datetime
+from datetime import datetime, timezone
 import shap
 
 logger = logging.getLogger(__name__)
@@ -202,7 +202,7 @@ class ThreatClassifier:
             'class_probabilities': class_probs,
             'top_3_classes': top_3_classes,
             'top_features': top_features,
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     def explain_prediction(self, X: np.ndarray) -> Dict:
@@ -286,7 +286,7 @@ class ThreatClassifier:
                 'feature_names': self.FEATURE_NAMES,
                 'top_contributing_features': top_contributing,
                 'explanation_text': self._generate_explanation_text(top_contributing, prediction['predicted_class']),
-                'timestamp': datetime.utcnow().isoformat()
+                'timestamp': datetime.now(timezone.utc).isoformat()
             }
         except Exception as e:
             logger.error(f"SHAP explanation failed: {e}")
@@ -310,7 +310,7 @@ class ThreatClassifier:
                 for fname, imp in top_features
             ],
             'explanation_method': 'tree_importance_fallback',
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     def _generate_explanation_text(self, top_contributing: List[Dict], threat_class: str) -> str:

@@ -5,7 +5,7 @@ All security-relevant actions are logged.
 import logging
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 from pythonjsonlogger import jsonlogger
 
@@ -38,7 +38,7 @@ def log_audit_event(
         details: Additional context as dict
     """
     audit_event = {
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "action": action,
         "actor": actor,
         "resource": resource,

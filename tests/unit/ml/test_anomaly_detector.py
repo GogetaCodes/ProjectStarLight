@@ -3,10 +3,11 @@ Unit tests for the Anomaly Detection Engine.
 Tests: autoencoder architecture, training, scoring, ensemble logic, model integrity.
 """
 import numpy as np
-import torch
 import pytest
 import os
 import tempfile
+
+torch = pytest.importorskip("torch", reason="PyTorch not installed")
 
 
 class TestAnomalyAutoencoder:

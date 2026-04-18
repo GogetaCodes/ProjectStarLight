@@ -10,7 +10,7 @@ import torch.nn as nn
 import torch.optim as optim
 from typing import Dict, Tuple, Optional
 from torch.utils.data import DataLoader, TensorDataset
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -319,7 +319,7 @@ class PayloadAnalysisEngine:
                 for idx in top_indices
             ],
             'inference_time_ms': inference_time,
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     def predict_batch(self, payloads: np.ndarray) -> np.ndarray:

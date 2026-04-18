@@ -5,7 +5,7 @@ Generates human-readable threat summaries from explainability data.
 """
 import logging
 from typing import Optional, Dict
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 
 logger = logging.getLogger(__name__)
@@ -189,14 +189,14 @@ Summary (2-3 sentences):"""
                 narratives.append({
                     'flow_key': explanation_data.get('flow_key', 'unknown'),
                     'narrative': narrative,
-                    'timestamp': datetime.utcnow().isoformat()
+                    'timestamp': datetime.now(timezone.utc).isoformat()
                 })
             except Exception as e:
                 logger.error(f"Failed to generate narrative: {e}")
                 narratives.append({
                     'flow_key': explanation_data.get('flow_key', 'unknown'),
                     'error': str(e),
-                    'timestamp': datetime.utcnow().isoformat()
+                    'timestamp': datetime.now(timezone.utc).isoformat()
                 })
 
         return narratives

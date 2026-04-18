@@ -11,7 +11,7 @@ from typing import Dict, Tuple, Optional
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
 import joblib
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -264,7 +264,7 @@ class AnomalyDetectionEngine:
             'autoencoder_score': float(ae_probs[0]),
             'is_anomalous': bool(is_anomalous[0]),
             'confidence': float(max(if_probs[0], ae_probs[0])),
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     def predict_batch(self, X: np.ndarray) -> np.ndarray:

@@ -9,7 +9,7 @@ import json
 import time
 import threading
 from typing import Dict, Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import torch
@@ -181,7 +181,7 @@ class MLModelManager:
 
         result = {
             'flow_key': flow_key,
-            'timestamp': datetime.utcnow().isoformat(),
+            'timestamp': datetime.now(timezone.utc).isoformat(),
             'scores': {},
             'inference_times': {}
         }
@@ -320,6 +320,10 @@ class MLModelManager:
         features[2] = flow_dict.get('bytes', 0) / max(flow_dict.get('packets', 1), 1)
 
         return features
+
+    def extract_flow_features(self, flow_dict: Dict) -> np.ndarray:
+        """Public API for extracting flow feature vectors."""
+        return self._extract_flow_features(flow_dict)
 
     def _score_anomaly(self, features: np.ndarray) -> Optional[Dict]:
         """Score via anomaly detection engine (CUDA-stream-safe)."""

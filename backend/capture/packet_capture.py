@@ -4,7 +4,7 @@ Performs full OSI layer analysis (Layers 1-7).
 """
 import logging
 from typing import Dict, List, Any, Optional, Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from dataclasses import dataclass, asdict
 
 from scapy.all import sniff, IP, IPv6, TCP, UDP, ICMP, DNS, DNSQR, Raw
@@ -256,7 +256,7 @@ class PacketCapture:
 
     def _extract_metadata(self, packet) -> PacketMetadata:
         """Extract full OSI layer metadata from packet."""
-        metadata = PacketMetadata(timestamp=datetime.utcnow().timestamp())
+        metadata = PacketMetadata(timestamp=datetime.now(timezone.utc).timestamp())
 
         # Layer 2: Ethernet
         if Ether in packet:

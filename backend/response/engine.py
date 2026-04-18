@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class ResponseDecision:
     reason: str
     source: str  # ML, SIGNATURE, POLICY, THREAT_INTEL, FAIL_CLOSED
     flow_key: str
-    timestamp: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -73,13 +73,13 @@ class PolicyRule:
     expiry: Optional[datetime] = None
     auto_generated: bool = False
     source: str = "manual"
-    created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     @property
     def is_expired(self) -> bool:
         if self.expiry is None:
             return False
-        return datetime.utcnow() > self.expiry
+        return datetime.now(timezone.utc) > self.expiry
 
 
 # ---------------------------------------------------------------------------
