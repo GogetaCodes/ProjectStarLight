@@ -12,6 +12,11 @@ from .packet_capture import PacketMetadata
 logger = logging.getLogger(__name__)
 
 
+def _utcnow() -> datetime:
+    """Aware UTC timestamp (BF4 / Sonar S6903 — replaces datetime.utcnow)."""
+    return datetime.now(timezone.utc)
+
+
 @dataclass
 class NetworkFlow:
     """Represents a bidirectional network flow/session."""
@@ -29,8 +34,8 @@ class NetworkFlow:
     bytes_received: int = 0
 
     # Timing
-    first_seen: datetime = field(default_factory=datetime.utcnow)
-    last_seen: datetime = field(default_factory=datetime.utcnow)
+    first_seen: datetime = field(default_factory=_utcnow)
+    last_seen: datetime = field(default_factory=_utcnow)
     duration_seconds: float = 0.0
 
     # Application layer

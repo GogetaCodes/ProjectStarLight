@@ -1,8 +1,12 @@
 """
 SQLAlchemy ORM models for PostgreSQL schema.
 Handles alerts, rules, audit logs, configuration.
+
+BF4 / Sonar S6903: ``datetime.utcnow`` is deprecated as a function
+reference (naive, not tz-aware). All column defaults now use
+:func:`_utcnow`, which returns an aware UTC timestamp.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import (
     Column, Integer, String, Float, Boolean, DateTime, Text, Enum, ForeignKey, JSON
@@ -14,13 +18,18 @@ import enum
 Base = declarative_base()
 
 
+def _utcnow() -> datetime:
+    """Return a tz-aware UTC timestamp (replacement for datetime.utcnow)."""
+    return datetime.now(timezone.utc)
+
+
 class AuditLog(Base):
     """Audit log for security-relevant actions (NIST AU compliance)."""
 
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True)
-    timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+    timestamp = Column(DateTime, default=_utcnow, index=True)
     action = Column(String(255), index=True)  # e.g., "BLOCK", "ALERT", "API_CALL", "RULE_MODIFIED"
     actor = Column(String(255))  # User, service, or system
     resource = Column(String(255))  # What was affected (IP, Rule ID, etc.)
@@ -37,7 +46,7 @@ class ThreatAlert(Base):
     __tablename__ = "threat_alerts"
 
     id = Column(Integer, primary_key=True)
-    timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+    timestamp = Column(DateTime, default=_utcnow, index=True)
     src_ip = Column(String(45), index=True)  # IPv4 or IPv6
     dst_ip = Column(String(45), index=True)
     src_port = Column(Integer)
@@ -72,8 +81,8 @@ class CustomRule(Base):
     rule_type = Column(String(50))  # threshold, sequence, composite, time_based, geo
     rule_definition = Column(JSON)  # Structured rule parameters
     enabled = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     created_by = Column(String(255))
 
     def __repr__(self):
@@ -96,7 +105,7 @@ class SignatureRule(Base):
     dst_port = Column(String(255))
     enabled = Column(Boolean, default=True)
     raw_rule = Column(Text)  # Original Snort/Suricata format
-    imported_at = Column(DateTime, default=datetime.utcnow)
+    imported_at = Column(DateTime, default=_utcnow)
 
     def __repr__(self):
         return f"<SignatureRule {self.rule_id}>"
@@ -112,7 +121,7 @@ class BlockList(Base):
     indicator_type = Column(String(20))  # ip, domain
     threat_type = Column(String(100))  # Malware, C2, Phishing, etc.
     source = Column(String(255))  # Where blockitem came from
-    added_at = Column(DateTime, default=datetime.utcnow)
+    added_at = Column(DateTime, default=_utcnow)
     expires_at = Column(DateTime)  # Optional expiration
     active = Column(Boolean, default=True, index=True)
 
@@ -129,7 +138,7 @@ class WhiteList(Base):
     indicator = Column(String(255), unique=True, index=True)
     indicator_type = Column(String(20))  # ip, domain
     reason = Column(String(255))
-    added_at = Column(DateTime, default=datetime.utcnow)
+    added_at = Column(DateTime, default=_utcnow)
     added_by = Column(String(255))
 
     def __repr__(self):
@@ -145,7 +154,7 @@ class APIKey(Base):
     key_hash = Column(String(255), unique=True)  # Hashed API key
     name = Column(String(255))
     description = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
     expires_at = Column(DateTime)
     active = Column(Boolean, default=True)
     last_used = Column(DateTime)
@@ -162,7 +171,7 @@ class SystemConfig(Base):
     id = Column(Integer, primary_key=True)
     key = Column(String(255), unique=True)
     value = Column(JSON)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
     def __repr__(self):
         return f"<SystemConfig {self.key}>"
@@ -198,7 +207,7 @@ class ExplainabilityCache(Base):
     id = Column(Integer, primary_key=True)
     flow_key = Column(String(255), unique=True, index=True)
     threat_alert_id = Column(Integer, ForeignKey("threat_alerts.id"))
-    timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+    timestamp = Column(DateTime, default=_utcnow, index=True)
 
     # Explainability components (JSON)
     classifier_shap_values = Column(JSON)  # SHAP values and feature importance
@@ -207,7 +216,7 @@ class ExplainabilityCache(Base):
     anomaly_details = Column(JSON)  # Anomaly detector ensemble score
 
     # Cache management
-    cached_at = Column(DateTime, default=datetime.utcnow)
+    cached_at = Column(DateTime, default=_utcnow)
     expires_at = Column(DateTime, index=True)  # TTL: 7 days by default
 
     def __repr__(self):
@@ -224,10 +233,10 @@ class YaraRule(Base):
     description = Column(Text)
     rule_content = Column(Text)  # Raw YARA rule syntax
     enabled = Column(Boolean, default=True, index=True)
-    compiled_at = Column(DateTime, default=datetime.utcnow)
+    compiled_at = Column(DateTime, default=_utcnow)
     matched_count = Column(Integer, default=0)
     false_positive_count = Column(Integer, default=0)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
     created_by = Column(String(255))
 
     def __repr__(self):
