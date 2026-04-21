@@ -1,0 +1,27 @@
+# Production overlay — Linux hosts only.
+#
+# Usage:
+#     docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# What this does (Phase 3 production mode):
+#   - Flips `capture-service` to `network_mode: host` so Scapy sees real NICs
+#     at line rate (not just the container veth). Required for any meaningful
+#     packet capture in production.
+#   - Points the capture service at Redis via 127.0.0.1 (host-net namespace)
+#     instead of the bridge DNS name, since host mode bypasses `aegis-net`.
+#
+# DO NOT use this override on Docker Desktop for Windows or macOS — host
+# networking is a Linux-kernel feature; on Desktop it silently maps to the
+# VM's loopback and Redis will be unreachable. See BUILD_INSTRUCTIONS.md
+# "Building on Windows with WSL" for the WSL2 path that does support it.
+
+services:
+  capture-service:
+    network_mode: host
+    networks: !reset []
+    environment:
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+      CAPTURE_INTERFACE: ${CAPTURE_INTERFACE:-eth0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      GPU_ENABLED: "false"

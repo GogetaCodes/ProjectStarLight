@@ -45,8 +45,11 @@ powershell -ExecutionPolicy Bypass -File scripts\init-secrets.ps1
 # Build all services (buildx multi-stage; Node 20 + nginx-unprivileged for frontend)
 docker compose build
 
-# Launch
+# Launch — dev / cross-platform (bridge networking, Docker Desktop-safe)
 docker compose up -d
+
+# Launch — Phase 3 production mode (Linux host ONLY; adds host-net capture)
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 
 # Liveness + readiness
 curl http://localhost:8000/healthz        # backend (no auth)

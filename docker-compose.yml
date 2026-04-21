@@ -163,14 +163,21 @@ services:
       dockerfile: Dockerfile.capture
     restart: unless-stopped
     container_name: aegis-capture
-    network_mode: host
+    # NOTE: Default is bridge mode (aegis-net) for cross-platform dev parity
+    # (Docker Desktop for Windows / macOS does not honor `network_mode: host`).
+    # In bridge mode the container captures ONLY its own veth traffic — enough
+    # for synthetic pcap replay + pipeline smoke tests. For real line-rate host
+    # capture on Linux, use the Phase 3 production override:
+    #     docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+    # which flips this service to `network_mode: host` + REDIS_HOST=127.0.0.1.
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      REDIS_HOST: 127.0.0.1
+      REDIS_HOST: ${CAPTURE_REDIS_HOST:-redis}
       REDIS_PORT: "6379"
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       CAPTURE_INTERFACE: ${CAPTURE_INTERFACE:-eth0}
       GPU_ENABLED: "false"
+    networks: [aegis-net]
     secrets: [redis_password]
     depends_on:
       redis: { condition: service_healthy }
