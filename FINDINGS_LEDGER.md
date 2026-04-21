@@ -25,8 +25,8 @@ All eight BFs required. No findings closed on baseline.
 | BF  | Findings Closed | Gate | Commit SHA | Date |
 |-----|----------------|------|------------|------|
 | BF1 | PF-1, PF-2, PF-3 (GPU split); zero-to-live compose + secrets + /healthz + /readyz + model load gate | `docker compose config` (x2) + py syntax | `42eae10` | 2026-04-21 |
-| BF2 | PF-4 (build-arg API key purge: Dockerfile/frontend/.env/client.ts), PF-7 (audit_logging: legacy /tmp duplicate block stripped, hardened module is sole source) | py syntax + residual-string grep (0 hits) | `ed5a9d8` | 2026-04-21 |
-| BF3 |                |      |            |      |
+| BF2 | PF-4 (build-arg API key purge: Dockerfile/frontend/.env/client.ts), PF-7 (audit_logging: legacy /tmp duplicate block stripped, hardened module is sole source) | py syntax + residual-string grep (0 hits) | `d16d3cd` | 2026-04-21 |
+| BF3 | PF-5 (canonical `backend/ml/contracts.py`: THREAT_CLASSES, LABEL_TO_CLASS_ID, FEATURE_NAMES — threat_classifier + training_pipeline refactored to import) | py syntax + duplicate-literal grep | `26ec656` | 2026-04-21 |
 | BF4 |                |      |            |      |
 | BF5 |                |      |            |      |
 | BF6 |                |      |            |      |
