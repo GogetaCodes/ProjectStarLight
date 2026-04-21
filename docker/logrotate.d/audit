@@ -1,0 +1,21 @@
+# AEGIS audit log rotation policy
+# ----------------------------------------------------------------------------
+# Rotates /var/log/aegis/audit/audit.log daily, retains 90 days of history
+# (matches SE-DB02 90-day forensic retention target). Compresses old files
+# with a one-day delay so operators can still tail the previous day's log
+# uncompressed during triage.
+#
+# Install path on the backend container: /etc/logrotate.d/audit
+# Invocation: /usr/sbin/logrotate /etc/logrotate.d/audit (via cron or timer)
+/var/log/aegis/audit/audit.log {
+    daily
+    rotate 90
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    create 0640 root root
+    dateext
+    dateformat -%Y%m%d
+}

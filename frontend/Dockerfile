@@ -2,11 +2,11 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Accept build-time env vars for the React static build
+# BF2 / PF-4: only non-sensitive build-time vars. The API key is NEVER
+# baked into the static bundle — it is provided at runtime via the
+# Settings UI and persisted in localStorage only.
 ARG REACT_APP_API_URL=http://localhost:8000
-ARG REACT_APP_DEFAULT_API_KEY=dev_key_insecure_change_in_production
 ENV REACT_APP_API_URL=$REACT_APP_API_URL
-ENV REACT_APP_DEFAULT_API_KEY=$REACT_APP_DEFAULT_API_KEY
 
 COPY package*.json ./
 RUN npm install --legacy-peer-deps

@@ -8,10 +8,12 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-const DEFAULT_API_KEY = process.env.REACT_APP_DEFAULT_API_KEY || '';
-
+// BF2 / PF-4: no compile-time API key fallback. The operator provides
+// the key via the Settings UI, which writes it to localStorage. If no
+// key is present the request goes out unauthenticated and the backend
+// will reject it with 401 — surfacing the misconfiguration loudly.
 api.interceptors.request.use((config) => {
-  const key = localStorage.getItem('apiKey') || DEFAULT_API_KEY;
+  const key = localStorage.getItem('apiKey') || '';
   if (key) config.headers['X-API-Key'] = key;
   return config;
 });
