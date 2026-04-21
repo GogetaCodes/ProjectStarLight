@@ -19,22 +19,19 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/flows", tags=["Flow Analysis"])
 
-# Lazy reference to model manager for ML scoring of captured flows
-_ml_manager = None
+# Lazy reference to response engine; the ML manager comes from the canonical
+# process-wide singleton in ``ml.model_manager`` (BF5 — closes PF-6).
 _response_engine = None
 
+
 def _get_ml_manager():
-    """Get ML model manager (lazy init to avoid circular import at module load)."""
-    global _ml_manager
-    if _ml_manager is None:
-        try:
-            from ml.model_manager import MLModelManager
-            mgr = MLModelManager()
-            mgr.load_models()
-            _ml_manager = mgr
-        except Exception as e:
-            logger.warning(f"ML model manager unavailable for flow scoring: {e}")
-    return _ml_manager
+    """Return the shared MLModelManager singleton, or ``None`` on load failure."""
+    try:
+        from ml.model_manager import get_model_manager
+        return get_model_manager()
+    except Exception as e:  # noqa: BLE001 — scoring is best-effort here
+        logger.warning(f"ML model manager unavailable for flow scoring: {e}")
+        return None
 
 
 def _get_response_engine():

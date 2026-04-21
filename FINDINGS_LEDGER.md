@@ -27,8 +27,8 @@ All eight BFs required. No findings closed on baseline.
 | BF1 | PF-1, PF-2, PF-3 (GPU split); zero-to-live compose + secrets + /healthz + /readyz + model load gate | `docker compose config` (x2) + py syntax | `42eae10` | 2026-04-21 |
 | BF2 | PF-4 (build-arg API key purge: Dockerfile/frontend/.env/client.ts), PF-7 (audit_logging: legacy /tmp duplicate block stripped, hardened module is sole source) | py syntax + residual-string grep (0 hits) | `d16d3cd` | 2026-04-21 |
 | BF3 | PF-5 (canonical `backend/ml/contracts.py`: THREAT_CLASSES, LABEL_TO_CLASS_ID, FEATURE_NAMES — threat_classifier + training_pipeline refactored to import) | py syntax + duplicate-literal grep | `8190197` | 2026-04-21 |
-| BF4 | Sonar S6903 (71 closed: `datetime.utcnow` purged — db/models.py `_utcnow` helper + timezone-aware default_factory in capture/flow_tracker.py); RFC 7807 Problem+JSON response envelope wired for AegisError / HTTPException / catch-all (backend/main.py) | py syntax + pytest 40 passed + pysonar rescan (open issues 344→286) | `adc77fa` | 2026-04-21 |
-| BF5 |                |      |            |      |
+| BF4 | Sonar S6903 (71 closed: `datetime.utcnow` purged — db/models.py `_utcnow` helper + timezone-aware default_factory in capture/flow_tracker.py); RFC 7807 Problem+JSON response envelope wired for AegisError / HTTPException / catch-all (backend/main.py) | py syntax + pytest 40 passed + pysonar rescan (open issues 344→286) | `44fc072` | 2026-04-21 |
+| BF5 | PF-6 (canonical `get_model_manager()` promoted to `backend/ml/model_manager.py`; `api/ml_routes.py` + `api/flow_routes.py` refactored to import it). Also restores BF1 regressions accidentally dropped by BF4: `/healthz` + `/readyz` routes, lifespan eager-loads ML ensemble via canonical singleton, audit middleware probe-path allow-list. | py syntax + pytest 40 passed + pysonar rescan (open issues 286 unchanged, 0 new duplications, no new BLOCKERs) | `1334940` | 2026-04-21 |
 | BF6 |                |      |            |      |
 | BF7 |                |      |            |      |
 | BF8 |                |      |            |      |

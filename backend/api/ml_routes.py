@@ -5,30 +5,13 @@ from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel, Field
 from typing import Dict, List, Optional
 import logging
-import threading
 from datetime import datetime, timezone
 
-from ml.model_manager import MLModelManager
+from ml.model_manager import MLModelManager, get_model_manager
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/ml", tags=["ml-models"])
-
-# Global model manager (initialize once on startup, thread-safe)
-_model_manager: Optional[MLModelManager] = None
-_model_manager_lock = threading.Lock()
-
-
-def get_model_manager() -> MLModelManager:
-    """Get or create global model manager (double-checked locking)."""
-    global _model_manager
-    if _model_manager is None:
-        with _model_manager_lock:
-            if _model_manager is None:
-                mgr = MLModelManager()
-                mgr.load_models()
-                _model_manager = mgr
-    return _model_manager
 
 
 # Import auth from shared module
