@@ -26,7 +26,21 @@ the legacy guide conflicts with the notes here, the hardening notes win.
 
 ```bash
 # One-time: generate DB + API + Ed25519 signing keys, write .env and secrets/
+# Linux / macOS / WSL:
 ./scripts/init-secrets.sh
+
+# Windows (native PowerShell — use this instead of Git-Bash, see note below):
+powershell -ExecutionPolicy Bypass -File scripts\init-secrets.ps1
+```
+
+> **Windows note:** Git-Bash on Windows frequently fails to run shell scripts with
+> `Error: Could not fork child process` / `exit code 0xC0000142`. This is a
+> well-known MSYS/Cygwin DLL-rebase issue, not a bug in the script. Use the
+> PowerShell port (`scripts/init-secrets.ps1`) instead — it produces byte-identical
+> `.secrets/` output and is the supported path on Windows hosts. Alternatively,
+> run the `.sh` version from inside a WSL2 Ubuntu shell.
+
+```bash
 
 # Build all services (buildx multi-stage; Node 20 + nginx-unprivileged for frontend)
 docker compose build
