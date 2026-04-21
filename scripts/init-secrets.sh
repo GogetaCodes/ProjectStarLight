@@ -33,12 +33,44 @@ gen_secret() {
   fi
 }
 
+gen_ed25519_pem() {
+  # BF6: Ed25519 PEM private key for audit / LLM manifest signing.
+  if command -v openssl >/dev/null 2>&1; then
+    openssl genpkey -algorithm ED25519 2>/dev/null
+  else
+    python - <<'PY'
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+k = Ed25519PrivateKey.generate()
+import sys
+sys.stdout.write(
+    k.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode()
+)
+PY
+  fi
+}
+
+is_ed25519_secret() {
+  case "$1" in
+    audit_signing_key|llm_manifest_signing_key) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 for s in $SECRETS; do
   path="$SECRETS_DIR/$s"
   if [ -s "$path" ]; then
     echo "  $s: existing (kept)"
   else
-    gen_secret > "$path"
+    if is_ed25519_secret "$s"; then
+      gen_ed25519_pem > "$path"
+    else
+      gen_secret > "$path"
+    fi
     chmod 0600 "$path" 2>/dev/null || true
     echo "  $s: generated"
   fi

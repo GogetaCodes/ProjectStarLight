@@ -19,6 +19,7 @@ from config import settings, gpu_manager, validate_required_settings
 from utils.gpu_monitor import get_gpu_monitor, shutdown_gpu_monitor
 from utils.audit_logging import log_api_call, log_audit_event
 from utils.errors import AegisError, ErrorCode
+from utils.rate_limit import client_ip_from_request, get_limiter
 from api.auth import verify_api_key_header
 from api import explainability_routes
 from api import signature_routes
@@ -125,9 +126,14 @@ app = FastAPI(
     redoc_url=None,
 )
 
-# CORS middleware — restrict to configured origins
+# CORS middleware — strict allowlist (BF6). Wildcards are rejected.
 _cors_origins_raw = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
 CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_origins_raw.split(",") if o.strip()]
+if "*" in CORS_ALLOWED_ORIGINS:
+    raise RuntimeError(
+        "CORS_ALLOWED_ORIGINS must not contain '*' — configure an explicit allowlist"
+    )
+logger.info("cors_allowlist origins=%s", CORS_ALLOWED_ORIGINS)
 
 app.add_middleware(
     CORSMiddleware,
@@ -222,33 +228,10 @@ class APIErrorResponse(BaseModel):
 
 
 # ============================================================================
-# Rate Limiter (in-memory, per-IP)
+# Rate Limiter (BF6: Redis-backed with in-memory fallback, keyed on principal+route)
 # ============================================================================
 
-class _RateLimiter:
-    """Token-bucket rate limiter per client IP."""
-
-    def __init__(self, requests_per_minute: int = 60):
-        self._rpm = requests_per_minute
-        self._lock = threading.Lock()
-        self._buckets: Dict[str, list] = {}  # ip -> [timestamps]
-
-    def is_allowed(self, client_ip: str) -> bool:
-        now = time.monotonic()
-        window = 60.0  # 1 minute
-        with self._lock:
-            bucket = self._buckets.setdefault(client_ip, [])
-            # Prune old entries
-            bucket[:] = [t for t in bucket if now - t < window]
-            if len(bucket) >= self._rpm:
-                return False
-            bucket.append(now)
-            return True
-
-
-_rate_limiter = _RateLimiter(
-    requests_per_minute=int(os.environ.get("RATE_LIMIT_RPM", "120"))
-)
+_rate_limiter = get_limiter()
 
 # ============================================================================
 # Middleware for audit logging
@@ -262,9 +245,11 @@ async def audit_middleware(request: Request, call_next):
         if request.url.path in ["/health", "/healthz", "/readyz", "/docs", "/openapi.json"]:
             return await call_next(request)
 
-        # Rate limiting
-        client_ip = request.client.host if request.client else "unknown"
-        if not _rate_limiter.is_allowed(client_ip):
+        # Resolve bucket identity (principal when authenticated, IP otherwise).
+        principal = getattr(request.state, "principal", None) or client_ip_from_request(request)
+        route = getattr(request.scope.get("route"), "path", None) or request.url.path
+        allowed, _ = _rate_limiter.check(principal, route)
+        if not allowed:
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Rate limit exceeded. Try again later."},
@@ -281,10 +266,13 @@ async def audit_middleware(request: Request, call_next):
         response = await call_next(request)
 
         # Log API call
-        actor = request.client.host if request.client else "unknown"
+        actor = client_ip_from_request(request)
         api_key = request.headers.get("X-API-Key")
-        if api_key:
-            # Log only a truncated hash, never raw key material
+        principal_id = getattr(request.state, "principal", None)
+        if principal_id:
+            actor = f"principal:{principal_id}"
+        elif api_key:
+            # Auth dependency hasn't resolved yet; fall back to truncated hash.
             import hashlib
             key_id = hashlib.sha256(api_key.encode()).hexdigest()[:8]
             actor = f"key_id:{key_id}"

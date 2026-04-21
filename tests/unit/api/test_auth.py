@@ -95,11 +95,15 @@ class TestVerifyApiKeyHeader:
         assert exc_info.value.status_code == 401
 
     @pytest.mark.asyncio
-    async def test_correct_key_returns_key(self, api_key):
+    async def test_correct_key_returns_principal(self, api_key):
+        """BF6: verify_api_key_header returns the resolved principal id, not the raw key."""
         from api.auth import verify_api_key_header
         request = _make_request(api_key=api_key)
         result = await verify_api_key_header(request)
-        assert result == api_key
+        # Legacy single-key deployments resolve to the "default" principal.
+        assert result == "default"
+        # And the request state is tagged for downstream middleware.
+        assert request.state.principal == "default"
 
     @pytest.mark.asyncio
     async def test_no_api_key_configured_returns_503(self):

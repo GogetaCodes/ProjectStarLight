@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, Optional
 
 from pythonjsonlogger import jsonlogger
 
+from utils.audit_chain import GENESIS_HASH, chain_event
 from utils.errors import AegisError, ErrorCode
 
 # ---------------------------------------------------------------------------
@@ -36,6 +37,7 @@ from utils.errors import AegisError, ErrorCode
 _DEFAULT_LOG_DIR = "/var/log/aegis/audit"
 _LOG_DIR = os.environ.get("AUDIT_LOG_DIR") or os.environ.get("LOG_DIR") or _DEFAULT_LOG_DIR
 _LOG_FILE = os.path.join(_LOG_DIR, "audit.log")
+_CHAIN_HEAD_FILE = _LOG_FILE + ".chain_head"
 
 try:
     os.makedirs(_LOG_DIR, exist_ok=True)
@@ -76,6 +78,32 @@ _DBWriter = Callable[[Dict[str, Any]], None]
 _db_writer: Optional[_DBWriter] = None
 _db_lock = threading.Lock()
 
+# Hash-chain state (BF6). Persisted to disk alongside the audit log so
+# chain continuity survives process restarts.
+_chain_lock = threading.Lock()
+
+
+def _load_chain_head() -> str:
+    try:
+        with open(_CHAIN_HEAD_FILE, "r", encoding="utf-8") as fh:
+            head = fh.read().strip()
+    except OSError:
+        return GENESIS_HASH
+    if len(head) != 64:
+        return GENESIS_HASH
+    return head
+
+
+def _store_chain_head(head: str) -> None:
+    try:
+        with open(_CHAIN_HEAD_FILE, "w", encoding="utf-8") as fh:
+            fh.write(head)
+    except OSError as exc:
+        _logger.warning("chain_head_write_failed path=%s error=%s", _CHAIN_HEAD_FILE, exc)
+
+
+_chain_head: str = _load_chain_head()
+
 
 def register_db_writer(writer: Optional[_DBWriter]) -> None:
     """Install (or clear) the fire-and-forget Postgres audit writer."""
@@ -84,28 +112,44 @@ def register_db_writer(writer: Optional[_DBWriter]) -> None:
         _db_writer = writer
 
 
+def current_chain_head() -> str:
+    """Return the current hash-chain head (hex SHA-256). Test/diagnostic use."""
+    with _chain_lock:
+        return _chain_head
+
+
 # ---------------------------------------------------------------------------
 # Core writer
 # ---------------------------------------------------------------------------
 
 def _emit(event: Dict[str, Any]) -> None:
     """Write one audit event to disk, then best-effort to Postgres."""
-    line = json.dumps(event, separators=(",", ":"), sort_keys=True)
-    try:
-        # Direct append bypasses the logger formatter so the on-disk line
-        # is exactly the JSON we just serialized (important for BF6 hash
-        # chain verification).
-        with open(_LOG_FILE, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except OSError as exc:
-        # File-write failure is a hard failure. The audit trail must not be
-        # silently lost.
-        raise AegisError(
-            ErrorCode.AUDIT_WRITE_FAILED,
-            f"audit log file write failed: {exc}",
-            status_code=500,
-            extra={"path": _LOG_FILE},
-        ) from exc
+    global _chain_head
+    # Canonicalize the event body first (deterministic key order) so the
+    # chain hash is reproducible by any verifier.
+    body_json = json.dumps(event, separators=(",", ":"), sort_keys=True)
+    with _chain_lock:
+        chained = chain_event(body_json, _chain_head)
+        wire_event = {
+            **event,
+            "prev_hash": chained.prev_hash,
+            "entry_hash": chained.entry_hash,
+        }
+        line = json.dumps(wire_event, separators=(",", ":"), sort_keys=True)
+        try:
+            with open(_LOG_FILE, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError as exc:
+            # File-write failure is a hard failure. The audit trail must not be
+            # silently lost.
+            raise AegisError(
+                ErrorCode.AUDIT_WRITE_FAILED,
+                f"audit log file write failed: {exc}",
+                status_code=500,
+                extra={"path": _LOG_FILE},
+            ) from exc
+        _chain_head = chained.entry_hash
+        _store_chain_head(_chain_head)
 
     # Also echo to the stdlib logger so container stdout captures the event
     # for Docker / Kubernetes log collection.
@@ -115,8 +159,8 @@ def _emit(event: Dict[str, Any]) -> None:
     writer = _db_writer
     if writer is not None:
         try:
-            writer(event)
-        except Exception as exc:  # noqa: BLE001 â€” DB failure must not propagate
+            writer(wire_event)
+        except Exception as exc:  # noqa: BLE001 — DB failure must not propagate
             _logger.warning("audit_db_write_failed error=%s", exc)
 
 
