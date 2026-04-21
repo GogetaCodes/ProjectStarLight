@@ -17,7 +17,7 @@ import joblib
 from datetime import datetime, timezone
 import shap
 
-from backend.ml.contracts import THREAT_CLASSES, FEATURE_NAMES
+from .contracts import THREAT_CLASSES, FEATURE_NAMES
 
 logger = logging.getLogger(__name__)
 
