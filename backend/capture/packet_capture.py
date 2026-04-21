@@ -195,24 +195,98 @@ class PacketCapture:
         return ifaces
 
     @staticmethod
-    def _pick_default_interface(ifaces: List[Dict[str, Any]]) -> Optional[str]:
-        """Pick the best default interface: non-loopback, UP, with an IP address."""
-        # Prefer interfaces that are up and have an IP
-        for iface in ifaces:
+    def _query_default_route_interface() -> Optional[str]:
+        """Return the interface name used by the default route (Linux only).
+
+        Runs ``ip route get 1.1.1.1`` and parses the ``dev <name>`` field so
+        we always capture on the same interface the kernel would use for
+        outbound traffic — not on a Docker bridge or veth pair.
+        """
+        import subprocess, re
+        try:
+            out = subprocess.check_output(
+                ["ip", "route", "get", "1.1.1.1"],
+                timeout=2, stderr=subprocess.DEVNULL,
+            ).decode()
+            # Output example: "1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.10 ..."
+            match = re.search(r"\bdev\s+(\S+)", out)
+            if match:
+                return match.group(1)
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _is_virtual_interface(name: str, ip: str) -> bool:
+        """Return True for virtual/bridge interfaces that carry only Docker traffic.
+
+        These interfaces bind to the 172.16.0.0/12 range that Docker uses for
+        its bridge networks, or carry well-known virtual interface name prefixes.
+        """
+        virtual_prefixes = ("docker", "br-", "veth", "virbr", "vmnet", "vboxnet")
+        if any(name.startswith(pfx) for pfx in virtual_prefixes):
+            return True
+        # Docker's default bridge subnet: 172.16.0.0 – 172.31.255.255
+        if ip:
+            try:
+                first, second = ip.split(".")[:2]
+                if int(first) == 172 and 16 <= int(second) <= 31:
+                    return True
+            except (ValueError, IndexError):
+                pass
+        return False
+
+    def _pick_default_interface(self, ifaces: List[Dict[str, Any]]) -> Optional[str]:
+        """Pick the best default interface: the egress NIC carrying real traffic.
+
+        Detection order:
+          1. Default-route interface (``ip route get 1.1.1.1``) — most reliable.
+          2. First non-loopback, non-virtual, UP interface with a non-Docker IP.
+          3. Relax: any non-loopback, non-virtual interface.
+          4. Last resort: any non-loopback interface.
+        """
+        # 1. Ask the kernel which interface handles outbound traffic.
+        route_iface = self._query_default_route_interface()
+        if route_iface:
+            # Verify it exists in our list (it may not if enumeration failed).
+            names = {iface.get("name") for iface in ifaces}
+            if route_iface in names or not ifaces:
+                logger.info(f"Default-route interface selected: '{route_iface}'")
+                return route_iface
+
+        # Build helpers once
+        def _is_lo(iface: Dict[str, Any]) -> bool:
             desc = iface.get("description", "").lower()
-            is_lo = iface.get("is_loopback", False) or "loopback" in desc or iface.get("name") == "lo"
-            if is_lo:
+            return (
+                iface.get("is_loopback", False)
+                or "loopback" in desc
+                or iface.get("name") == "lo"
+            )
+
+        # 2. Non-loopback, non-virtual, UP, with IP
+        for iface in ifaces:
+            if _is_lo(iface):
                 continue
+            name = iface.get("name", "")
             ip = iface.get("ip", "")
             is_up = iface.get("is_up", True)
-            if ip and is_up:
-                return iface["name"]
-        # Relax: any non-loopback
+            if ip and is_up and not self._is_virtual_interface(name, ip):
+                return name
+
+        # 3. Relax the UP requirement
         for iface in ifaces:
-            desc = iface.get("description", "").lower()
-            is_lo = iface.get("is_loopback", False) or "loopback" in desc or iface.get("name") == "lo"
-            if not is_lo:
-                return iface["name"]
+            if _is_lo(iface):
+                continue
+            name = iface.get("name", "")
+            ip = iface.get("ip", "")
+            if ip and not self._is_virtual_interface(name, ip):
+                return name
+
+        # 4. Last resort: any non-loopback interface (may be virtual)
+        for iface in ifaces:
+            if not _is_lo(iface):
+                return iface.get("name")
+
         return None
 
     @staticmethod
