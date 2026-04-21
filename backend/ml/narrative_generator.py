@@ -1,4 +1,28 @@
 """
+Deprecated shim (BF7).
+
+The canonical threat-narrative generator now lives in
+:mod:`backend.llm.narrative_generator`. This module re-exports the
+public surface so any external caller that still imports
+``ml.narrative_generator`` keeps working.
+
+New code MUST import from ``llm.narrative_generator`` directly.
+"""
+from __future__ import annotations
+
+import warnings
+
+from llm.narrative_generator import NarrativeGenerator
+
+warnings.warn(
+    "ml.narrative_generator is a BF7 compatibility shim; "
+    "import from llm.narrative_generator instead.",
+    DeprecationWarning,
+    stacklevel=2,
+)
+
+__all__ = ["NarrativeGenerator"]
+"""
 Narrative Generator - Local LLM integration for threat narrative generation.
 Currently scaffolded for Ollama integration (Phase 3.5+).
 Generates human-readable threat summaries from explainability data.

@@ -26,8 +26,10 @@ from api import signature_routes
 from api import flow_routes
 from api import threat_intel_routes
 from api import ml_routes
+from api import llm_routes
 from ml.explainability_engine import ExplainabilityEngine
-from ml.narrative_generator import NarrativeGenerator
+from llm.narrative_generator import NarrativeGenerator
+from llm.manifest import verify_manifest_from_env
 from signatures.engine import SignatureEngine
 from response.engine import AdaptiveResponseEngine
 from utils.fips_crypto import fips_audit_report
@@ -91,12 +93,41 @@ async def lifespan(app: FastAPI):
         _models_loaded = False
         logger.exception("ML model load failed; /readyz will remain 503: %s", exc)
 
+    # BF7: Verify the Ed25519 signature on the LLM weights manifest.
+    # Result is attached to app.state so /readyz and /api/v1/llm/status can
+    # surface it. Unsigned manifests are tolerated outside production.
+    manifest_result = verify_manifest_from_env()
+    app.state.llm_manifest_verified = manifest_result
+    if manifest_result.verified:
+        logger.info(
+            "llm_manifest_verified model=%s digest=%s",
+            manifest_result.model_name,
+            manifest_result.model_digest,
+        )
+    elif os.environ.get("AEGIS_ENV") == "production" and manifest_result.reason not in (
+        "manifest_path_unset",
+    ):
+        # In production a configured-but-unverified manifest is fail-closed:
+        # we leave /readyz closed by flipping _models_loaded back to False so
+        # the container stays out of service rotation.
+        _models_loaded = False
+        logger.error(
+            "llm_manifest_verification_failed reason=%s — readiness held closed",
+            manifest_result.reason,
+        )
+    else:
+        logger.warning("llm_manifest_unverified reason=%s", manifest_result.reason)
+
     log_audit_event(
         action="BACKEND_STARTED",
         actor="backend_service",
         resource="api",
         result="SUCCESS",
-        details={**gpu_status, "models_loaded": _models_loaded},
+        details={
+            **gpu_status,
+            "models_loaded": _models_loaded,
+            "llm_manifest": manifest_result.to_dict(),
+        },
     )
 
     yield
@@ -186,6 +217,10 @@ app.include_router(threat_intel_routes.router)
 
 # Register ML model routes (scoring, embeddings)
 app.include_router(ml_routes.router)
+
+# Register LLM narrative routes (BF7)
+app.include_router(llm_routes.router)
+llm_routes.set_narrative_generator(narrative_generator)
 
 
 # ============================================================================
