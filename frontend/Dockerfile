@@ -1,27 +1,35 @@
-FROM node:20-alpine AS builder
+# syntax=docker/dockerfile:1.7
+# BF8: AEGIS frontend. Stage 1 builds with Vite 5. Stage 2 serves on
+# :8080 via nginxinc/nginx-unprivileged (non-root). The API base URL is
+# resolved at runtime from /config.json so one image ships everywhere.
 
+ARG VITE_API_BASE=/api
+
+FROM node:20-alpine AS builder
 WORKDIR /app
 
-# Accept build-time env vars for the React static build
-ARG REACT_APP_API_URL=http://localhost:8000
-ARG REACT_APP_DEFAULT_API_KEY=dev_key_insecure_change_in_production
-ENV REACT_APP_API_URL=$REACT_APP_API_URL
-ENV REACT_APP_DEFAULT_API_KEY=$REACT_APP_DEFAULT_API_KEY
-
-COPY package*.json ./
-RUN npm install --legacy-peer-deps
+COPY package.json package-lock.json* ./
+RUN --mount=type=cache,target=/root/.npm \
+    if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; \
+    else npm install --no-audit --no-fund; fi
 
 COPY . .
+ENV NODE_ENV=production
 RUN npm run build
 
-FROM node:20-alpine
+ARG VITE_API_BASE
+RUN printf '{"api_base":"%s"}\n' "$VITE_API_BASE" > /app/dist/config.json
 
-WORKDIR /app
 
-RUN npm install -g serve
+FROM nginxinc/nginx-unprivileged:1.27-alpine
 
-COPY --from=builder /app/build ./build
+COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
 
-EXPOSE 3000
+USER 101
+EXPOSE 8080
 
-CMD ["serve", "-s", "build", "-l", "3000"]
+HEALTHCHECK --interval=15s --timeout=5s --retries=6 --start-period=10s \
+  CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+
+CMD ["nginx", "-g", "daemon off;"]

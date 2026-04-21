@@ -1,0 +1,344 @@
+name: AEGIS CI Pipeline
+
+on:
+  push:
+    branches: [main, 'ssdlc/**', 'feat/**', 'security/**']
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r backend/requirements.txt
+          pip install ruff mypy bandit
+
+      - name: Ruff lint
+        run: ruff check backend/ --output-format=github
+
+      - name: Type check (mypy)
+        run: mypy backend/ --ignore-missing-imports --no-strict-optional
+        continue-on-error: true  # Phase II: make strict
+
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - run: semgrep scan --config=p/owasp-top-ten --config=p/secrets --config=p/python --error --json > semgrep-results.json || true
+      - name: Upload SAST results
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-results
+          path: semgrep-results.json
+
+  sca:
+    name: SCA (Dependency Audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Python dependency audit
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt --output=pip-audit-results.json --format=json || true
+
+      - name: Upload SCA results
+        uses: actions/upload-artifact@v4
+        with:
+          name: sca-results
+          path: pip-audit-results.json
+
+      - name: Node dependency audit
+        working-directory: frontend
+        run: npm audit --json > ../npm-audit-results.json || true
+
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck]
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: aegis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      API_KEY: test_api_key_minimum_32_characters_long_for_ci
+      DATABASE_URL: postgresql://test:test@localhost:5432/aegis_test
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      GPU_ENABLED: "false"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r backend/requirements.txt
+          pip install pytest pytest-asyncio pytest-cov httpx
+
+      - name: Run tests with coverage
+        run: |
+          cd backend
+          python -m pytest ../tests/ -v --cov=. --cov-report=xml --cov-report=term-missing -x
+        env:
+          PYTHONPATH: backend
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: backend/coverage.xml
+
+  frontend-build:
+    name: Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+        continue-on-error: true
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+        env:
+          REACT_APP_API_URL: http://localhost:8000
+
+  sonarqube:
+    name: SonarQube Analysis
+    runs-on: ubuntu-latest
+    needs: [backend-tests]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for accurate blame
+
+      - name: Download coverage report
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-report
+          path: .
+
+      - name: Download SAST results
+        uses: actions/download-artifact@v4
+        with:
+          name: semgrep-results
+          path: .
+
+      - name: SonarQube Scan
+        uses: SonarSource/sonarqube-scan-action@v3
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        with:
+          args: >
+            -Dsonar.projectKey=aegis-ai-firewall
+            -Dsonar.projectName=AEGIS AI Firewall
+            -Dsonar.sources=backend/,frontend/src/
+            -Dsonar.tests=tests/
+            -Dsonar.python.coverage.reportPaths=coverage.xml
+            -Dsonar.python.version=3.11
+            -Dsonar.typescript.lcov.reportPaths=frontend/coverage/lcov.info
+            -Dsonar.exclusions=**/node_modules/**,**/__pycache__/**,**/migrations/**
+            -Dsonar.coverage.exclusions=tests/**,**/test_*.py
+            -Dsonar.qualitygate.wait=true
+
+      - name: SonarQube Quality Gate
+        uses: SonarSource/sonarqube-quality-gate-action@v1
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  bandit-security:
+    name: Bandit Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Bandit
+        run: pip install bandit[toml]
+
+      - name: Run Bandit
+        run: |
+          bandit -r backend/ -f json -o bandit-results.json \
+            --severity-level medium \
+            --confidence-level medium \
+            -x backend/tests || true
+
+      - name: Upload Bandit results
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-results
+          path: bandit-results.json
+
+  docker-build:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build, sonarqube]
+    permissions:
+      contents: read
+      id-token: write  # OIDC for cosign keyless signing
+      packages: write
+    outputs:
+      backend-digest: ${{ steps.build-backend.outputs.digest }}
+      capture-digest: ${{ steps.build-capture.outputs.digest }}
+      frontend-digest: ${{ steps.build-frontend.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: build-backend
+        name: Build backend image
+        run: |
+          docker build -f Dockerfile.backend -t aegis-backend:ci .
+          echo "digest=$(docker inspect --format='{{index .RepoDigests 0}}' aegis-backend:ci 2>/dev/null || docker image inspect aegis-backend:ci --format='{{.Id}}')" >> "$GITHUB_OUTPUT"
+
+      - id: build-capture
+        name: Build capture image
+        run: |
+          docker build -f Dockerfile.capture -t aegis-capture:ci .
+          echo "digest=$(docker image inspect aegis-capture:ci --format='{{.Id}}')" >> "$GITHUB_OUTPUT"
+
+      - id: build-frontend
+        name: Build frontend image
+        run: |
+          docker build -f frontend/Dockerfile -t aegis-frontend:ci frontend/
+          echo "digest=$(docker image inspect aegis-frontend:ci --format='{{.Id}}')" >> "$GITHUB_OUTPUT"
+
+  supply-chain:
+    name: Supply Chain (SBOM + cosign + SLSA)
+    runs-on: ubuntu-latest
+    needs: [docker-build]
+    permissions:
+      contents: read
+      id-token: write       # OIDC — cosign keyless
+      packages: write       # attach attestations to registry (Phase II)
+      attestations: write   # SLSA provenance attestation
+    steps:
+      - uses: actions/checkout@v4
+
+      # --- Rebuild locally so the action has the images on this runner.
+      # In Phase II registry workflows this step is replaced by `docker pull`.
+      - name: Build images for scanning
+        run: |
+          docker build -f Dockerfile.backend  -t aegis-backend:ci  .
+          docker build -f Dockerfile.capture  -t aegis-capture:ci  .
+          docker build -f frontend/Dockerfile -t aegis-frontend:ci frontend/
+
+      - name: Install syft (SBOM generator)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | \
+            sh -s -- -b "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Generate SBOMs (SPDX 2.3 + CycloneDX 1.5)
+        run: |
+          mkdir -p sbom
+          for img in aegis-backend:ci aegis-capture:ci aegis-frontend:ci; do
+            name=$(echo "$img" | cut -d: -f1)
+            syft "$img" -o spdx-json       > "sbom/${name}.spdx.json"
+            syft "$img" -o cyclonedx-json  > "sbom/${name}.cdx.json"
+          done
+
+      - name: Upload SBOMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: sboms
+          path: sbom/
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.4.1
+
+      - name: Cosign keyless sign (OIDC)
+        env:
+          COSIGN_EXPERIMENTAL: "1"
+        run: |
+          for img in aegis-backend:ci aegis-capture:ci aegis-frontend:ci; do
+            digest=$(docker image inspect "$img" --format='{{.Id}}')
+            # In Phase II this pushes to a registry first; for CI we sign the
+            # local reference so the workflow wiring is exercised end-to-end.
+            cosign sign --yes --output-signature "$(echo $img | tr ':/' '__').sig" \
+              --output-certificate "$(echo $img | tr ':/' '__').pem" \
+              "${img}" || echo "cosign sign skipped (no registry) — expected in CI"
+          done
+
+      - name: SLSA v1 provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: aegis-backend
+          subject-digest: ${{ needs.docker-build.outputs.backend-digest }}
+        continue-on-error: true  # Phase II: registry-attached
+
+      - name: Upload signatures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosign-artifacts
+          path: |
+            *.sig
+            *.pem
+          if-no-files-found: ignore
+

@@ -7,7 +7,7 @@ import logging
 import numpy as np
 from typing import Dict, List, Optional, Set
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import networkx as nx
 
 logger = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ class BehavioralAnalyzer:
                 'external_connections': [],
                 'port_usage': defaultdict(int),
                 'protocol_usage': defaultdict(int),
-                'last_activity': datetime.utcnow()
+                'last_activity': datetime.now(timezone.utc)
             }
 
         if dst_ip not in self.host_profiles:
@@ -64,14 +64,14 @@ class BehavioralAnalyzer:
                 'external_connections': [],
                 'port_usage': defaultdict(int),
                 'protocol_usage': defaultdict(int),
-                'last_activity': datetime.utcnow()
+                'last_activity': datetime.now(timezone.utc)
             }
 
         # Update profiles
         self.host_profiles[src_ip]['outbound_flows'].append(flow_dict)
         self.host_profiles[src_ip]['port_usage'][flow_dict.get('dst_port', 0)] += 1
         self.host_profiles[src_ip]['protocol_usage'][flow_dict.get('protocol', 'UNKNOWN')] += 1
-        self.host_profiles[src_ip]['last_activity'] = datetime.utcnow()
+        self.host_profiles[src_ip]['last_activity'] = datetime.now(timezone.utc)
 
         self.host_profiles[dst_ip]['inbound_flows'].append(flow_dict)
 
@@ -127,7 +127,7 @@ class BehavioralAnalyzer:
                         (smb_rdp_connections / 10.0) * 0.5,
                         1.0
                     ),
-                    'timestamp': datetime.utcnow().isoformat()
+                    'timestamp': datetime.now(timezone.utc).isoformat()
                 })
 
         return alerts
@@ -154,7 +154,7 @@ class BehavioralAnalyzer:
         if mean_interval == 0:
             return {}
 
-        coefficient_of_variation = std_interval / mean_interval
+        coefficient_of_variation = std_interval / max(float(mean_interval), 1e-9)
 
         # High regularity (low CoV) indicates beaconing
         regularity_score = 1.0 - min(coefficient_of_variation, 1.0)
@@ -208,7 +208,7 @@ class BehavioralAnalyzer:
                     'total_bytes_transferred_mb': total_mb,
                     'external_targets': list(external_targets),
                     'risk_score': min(total_mb / 1000.0, 1.0),
-                    'timestamp': datetime.utcnow().isoformat()
+                    'timestamp': datetime.now(timezone.utc).isoformat()
                 }
 
         return {}
@@ -241,7 +241,7 @@ class BehavioralAnalyzer:
                 'unique_ports_contacted': len(unique_ports),
                 'ports': sorted(list(unique_ports)),
                 'risk_score': min(len(unique_ports) / 200.0, 1.0),
-                'timestamp': datetime.utcnow().isoformat()
+                'timestamp': datetime.now(timezone.utc).isoformat()
             }
 
         return {}
@@ -291,7 +291,7 @@ class BehavioralAnalyzer:
                 'external_targets': [{'ip': ip, 'bytes_mb': b / (1024 * 1024)}
                                      for ip, b in top_targets],
                 'risk_score': min(external_mb / 500.0, 1.0),
-                'timestamp': datetime.utcnow().isoformat()
+                'timestamp': datetime.now(timezone.utc).isoformat()
             }
 
         return {}
@@ -355,7 +355,7 @@ class BehavioralAnalyzer:
             'alerts': alerts,
             'network_stats': network_stats,
             'overall_risk_score': float(overall_risk),
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     @staticmethod

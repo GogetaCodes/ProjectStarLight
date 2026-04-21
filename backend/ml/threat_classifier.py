@@ -2,6 +2,10 @@
 Supervised Threat Classification Engine - XGBoost-based multi-class classifier.
 Classifies network flows into 10 threat categories using gradient boosting.
 GPU-accelerated training and inference.
+
+BF3 / PF-5: ``THREAT_CLASSES`` and ``FEATURE_NAMES`` are now imported
+from :mod:`backend.ml.contracts` — the canonical source of truth.
+Local copies are forbidden.
 """
 import logging
 import numpy as np
@@ -10,8 +14,10 @@ from typing import Dict, List, Tuple, Optional
 from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import classification_report, confusion_matrix, f1_score
 import joblib
-from datetime import datetime
+from datetime import datetime, timezone
 import shap
+
+from backend.ml.contracts import THREAT_CLASSES, FEATURE_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -21,33 +27,11 @@ class ThreatClassifier:
     Multi-class XGBoost classifier for network threat categorization.
     """
 
-    THREAT_CLASSES = {
-        0: 'BENIGN',
-        1: 'RECONNAISSANCE',      # Port scans, OS fingerprinting
-        2: 'DENIAL_OF_SERVICE',   # SYN floods, UDP floods, DDoS
-        3: 'EXPLOITATION',        # Known CVE attempts, shellcode execution
-        4: 'EXFILTRATION',        # Data staging, DNS tunneling, large transfers
-        5: 'C2_COMMUNICATION',    # Beaconing, command channels
-        6: 'LATERAL_MOVEMENT',    # ERP attempts, Kerberos attacks, SMB lateral
-        7: 'BRUTE_FORCE',         # Credential guessing, auth floods
-        8: 'WEB_ATTACK',          # SQLi, XSS, path traversal, RFI
-        9: 'INSIDER_THREAT'       # Policy violations, suspicious internal activity
-    }
-
-    FEATURE_NAMES = [
-        'flow_duration', 'packet_count', 'avg_packet_size', 'bytes_total', 'byte_rate',
-        'packets_fwd', 'packets_rev', 'bytes_fwd', 'bytes_rev', 'fwd_rev_ratio',
-        'tcp_flags_count', 'tcp_syn_count', 'tcp_fin_count', 'tcp_rst_count',
-        'payload_entropy_fwd', 'payload_entropy_rev', 'payload_size_fwd', 'payload_size_rev',
-        'packet_size_mean', 'packet_size_std', 'packet_size_min', 'packet_size_max',
-        'inter_arrival_mean', 'inter_arrival_std', 'packet_rate_mean', 'packet_rate_std',
-        'src_port_well_known', 'dst_port_well_known', 'src_port_ephemeral', 'dst_port_ephemeral',
-        'connection_established', 'connection_closed', 'connection_reset',
-        'urg_flag_count', 'psh_flag_count', 'ack_flag_count',
-        'protocol_tcp', 'protocol_udp', 'protocol_icmp',
-        'bytes_asymmetry', 'packet_asymmetry', 'idle_time_max',
-        'active_time_mean', 'idle_time_mean', 'flow_iat_mean', 'flow_iat_std'
-    ]
+    # Re-exported from contracts so existing ``self.THREAT_CLASSES`` call
+    # sites keep working. The class attribute is a reference, not a copy
+    # — mutation is caught in review.
+    THREAT_CLASSES = THREAT_CLASSES
+    FEATURE_NAMES = FEATURE_NAMES
 
     def __init__(self, gpu_id: int = 0, use_gpu: bool = True):
         self.gpu_id = gpu_id
@@ -202,7 +186,7 @@ class ThreatClassifier:
             'class_probabilities': class_probs,
             'top_3_classes': top_3_classes,
             'top_features': top_features,
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     def explain_prediction(self, X: np.ndarray) -> Dict:
@@ -250,9 +234,11 @@ class ThreatClassifier:
                 shap_values_for_class = shap_values
 
             # Get base value
-            base_value = float(self.explainer.expected_value)
-            if isinstance(base_value, list):
+            base_value = self.explainer.expected_value
+            if isinstance(base_value, (list, np.ndarray)):
                 base_value = float(base_value[predicted_class_id])
+            else:
+                base_value = float(base_value)
 
             # Sort by absolute SHAP value
             abs_shap = np.abs(shap_values_for_class[0])
@@ -284,7 +270,7 @@ class ThreatClassifier:
                 'feature_names': self.FEATURE_NAMES,
                 'top_contributing_features': top_contributing,
                 'explanation_text': self._generate_explanation_text(top_contributing, prediction['predicted_class']),
-                'timestamp': datetime.utcnow().isoformat()
+                'timestamp': datetime.now(timezone.utc).isoformat()
             }
         except Exception as e:
             logger.error(f"SHAP explanation failed: {e}")
@@ -308,7 +294,7 @@ class ThreatClassifier:
                 for fname, imp in top_features
             ],
             'explanation_method': 'tree_importance_fallback',
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     def _generate_explanation_text(self, top_contributing: List[Dict], threat_class: str) -> str:

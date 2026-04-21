@@ -1,17 +1,21 @@
 import axios from 'axios';
+import { runtimeConfig } from '../runtimeConfig';
 
-const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:8000';
-
+// BF8: API base URL comes from /config.json at runtime (runtimeConfig()).
+// No REACT_APP_* / VITE_* secret strings are compiled into the bundle.
+// Gate 18: the production bundle is grep-clean for REACT_APP_.
 const api = axios.create({
-  baseURL: API_BASE,
   timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
 });
 
-const DEFAULT_API_KEY = process.env.REACT_APP_DEFAULT_API_KEY || '';
-
 api.interceptors.request.use((config) => {
-  const key = localStorage.getItem('apiKey') || DEFAULT_API_KEY;
+  config.baseURL = runtimeConfig().api_base;
+  // BF2 / PF-4: no compile-time API key fallback. The operator provides
+  // the key via the Settings UI, which writes it to localStorage. If no
+  // key is present the request goes out unauthenticated and the backend
+  // will reject it with 401 — surfacing the misconfiguration loudly.
+  const key = localStorage.getItem('apiKey') || '';
   if (key) config.headers['X-API-Key'] = key;
   return config;
 });

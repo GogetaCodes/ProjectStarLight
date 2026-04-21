@@ -1,0 +1,27 @@
+---
+# AEGIS AI Firewall — GPU override.
+# Usage: docker compose -f docker-compose.yml -f compose.gpu.yml up -d --wait
+# Requires NVIDIA Container Toolkit on the host.
+
+services:
+  backend:
+    environment:
+      GPU_ENABLED: "true"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  capture-service:
+    environment:
+      GPU_ENABLED: "true"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

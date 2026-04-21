@@ -90,23 +90,9 @@ class ModelTrainingPipeline:
             raise ValueError(f"Label column '{label_col}' not found in dataset. "
                            f"Available columns: {list(df.columns[:10])}...")
 
-        # Label mapping (simplify to 10 classes)
-        label_map = {
-            'BENIGN': 0,
-            'Infiltration': 1,  # Reconnaissance
-            'Port Scan': 1,
-            'DDoS': 2,
-            'DoS GoldenEye': 2,
-            'DoS SlowHTTPTest': 2,
-            'DoS Slowloris': 2,
-            'DoS Hulk': 2,
-            'FTP-Patator': 7,  # Brute Force
-            'SSH-Patator': 7,
-            'Web Attack - Brute Force': 8,  # Web Attack
-            'Web Attack - XSS': 8,
-            'Web Attack - Sql Injection': 8,
-            'Heartbleed': 3,  # Exploitation
-        }
+        # Label mapping (canonical contract — BF3 / PF-5).
+        from backend.ml.contracts import LABEL_TO_CLASS_ID
+        label_map = LABEL_TO_CLASS_ID
 
         df['threat_class'] = df[label_col].map(label_map).fillna(0).astype(int)
 

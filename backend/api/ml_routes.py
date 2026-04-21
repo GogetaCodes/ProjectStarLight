@@ -1,41 +1,21 @@
-"""
+﻿"""
 ML Model API Routes - Expose threat detection models via REST endpoints.
 """
 from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel, Field
 from typing import Dict, List, Optional
 import logging
-import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
-from ml.model_manager import MLModelManager
+from ml.model_manager import MLModelManager, get_model_manager
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/ml", tags=["ml-models"])
 
-# Global model manager (initialize once on startup, thread-safe)
-_model_manager: Optional[MLModelManager] = None
-_model_manager_lock = threading.Lock()
 
-
-def get_model_manager() -> MLModelManager:
-    """Get or create global model manager (double-checked locking)."""
-    global _model_manager
-    if _model_manager is None:
-        with _model_manager_lock:
-            if _model_manager is None:
-                mgr = MLModelManager()
-                mgr.load_models()
-                _model_manager = mgr
-    return _model_manager
-
-
-# Helper function - import from auth module
-from api.auth import verify_api_key_header
-async def get_api_key(request) -> str:
-    """Verify API key for ML endpoints."""
-    return await verify_api_key_header(request)
+# Import auth from shared module
+from api.auth import verify_api_key_header as get_api_key
 
 
 # Request/Response Models
@@ -101,7 +81,7 @@ async def score_network_flow(
             'payload_forward': request.payload_forward,
             'payload_reverse': request.payload_reverse,
             'tcp_flags': request.tcp_flags,
-            'timestamp': datetime.utcnow().timestamp()
+            'timestamp': datetime.now(timezone.utc).timestamp()
         }
 
         # Score flow
@@ -141,7 +121,7 @@ async def get_model_status(api_key: str = Depends(get_api_key)) -> Dict:
     try:
         stats = manager.get_performance_stats()
         return {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "models": stats['model_status'],
             "inference_latencies_ms": stats['inference_latencies_ms'],
             "gpu_device": stats['gpu_device'],
@@ -187,9 +167,9 @@ async def analyze_flow_batch(
                 'protocol': flow_req.protocol,
                 'duration': flow_req.duration,
                 'packets': flow_req.packets,
-                'bytes': flow_req.bytes,
+                'bytes': flow_req.total_bytes,
                 'payload_forward': flow_req.payload_forward,
-                'timestamp': datetime.utcnow().timestamp()
+                'timestamp': datetime.now(timezone.utc).timestamp()
             }
 
             result = manager.score_flow(flow_dict)
@@ -215,7 +195,7 @@ async def analyze_flow_batch(
         )
 
 
-# ── Embedding Projector Endpoints ──────────────────────────────────────
+# â”€â”€ Embedding Projector Endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class EmbeddingPoint(BaseModel):
     """Single point in the latent embedding space."""
@@ -276,7 +256,7 @@ async def ingest_embedding(
         'src_port': flow.src_port, 'dst_port': flow.dst_port,
         'protocol': flow.protocol, 'duration': flow.duration,
         'packets': flow.packets, 'bytes': flow.total_bytes,
-        'payload_forward': flow.payload_forward, 'timestamp': datetime.utcnow().timestamp()
+        'payload_forward': flow.payload_forward, 'timestamp': datetime.now(timezone.utc).timestamp()
     }
     result = manager.score_flow(flow_dict)
 
@@ -284,12 +264,12 @@ async def ingest_embedding(
     coords = [0.0, 0.0, 0.0]
     if manager.anomaly_detector and manager.anomaly_detector.autoencoder:
         try:
-            features = manager._extract_flow_features(flow_dict)
+            features = manager.extract_flow_features(flow_dict)
             import numpy as _np
             latent = manager.anomaly_detector.get_latent_embeddings(
                 features.reshape(1, -1)
             )[0]  # shape (latent_dim,)
-            # Use first 3 dims directly (8-dim latent space → 3D projection)
+            # Use first 3 dims directly (8-dim latent space â†’ 3D projection)
             coords = [float(latent[i]) if i < len(latent) else 0.0 for i in range(3)]
         except Exception as e:
             logger.debug(f"Latent extraction skipped: {e}")
@@ -344,7 +324,7 @@ async def get_embeddings(
         points=[EmbeddingPoint(**p) for p in points],
         explained_variance=[0.45, 0.28, 0.15],  # placeholder; update with real PCA if used
         total_points=len(_EMBEDDING_STORE),
-        timestamp=datetime.utcnow().isoformat(),
+        timestamp=datetime.now(timezone.utc).isoformat(),
     )
 
 
@@ -367,5 +347,5 @@ async def get_embedding_metadata(api_key: str = Depends(get_api_key)):
         "class_distribution": class_counts,
         "avg_anomaly_score": round(avg_score, 4),
         "threat_classes": list(class_counts.keys()),
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }

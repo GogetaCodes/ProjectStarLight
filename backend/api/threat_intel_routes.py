@@ -3,7 +3,7 @@ Threat Intelligence API Routes — OTX enrichment, IP reputation lookups, and st
 """
 import logging
 from typing import Dict, Any, Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -133,7 +133,7 @@ async def get_ml_enrichment(
         features=features,
         src_ip=src_ip,
         dst_ip=dst_ip,
-        timestamp=datetime.utcnow().isoformat(),
+        timestamp=datetime.now(timezone.utc).isoformat(),
     )
 
 
@@ -166,7 +166,7 @@ async def ingest_seen_ip(
         "dst_ip": dst_ip,
         "threat_score": threat_score,
         "threat_class": threat_class,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
     lock = _ip_lock()
     with lock:
@@ -228,7 +228,7 @@ async def get_dashboard_summary(api_key: str = Depends(get_api_key)):
         "geo_distribution": country_dist,
         "high_risk_ips": high_risk_ips[:10],
         "total_flows_analyzed": len(_seen_ips),
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -248,7 +248,7 @@ async def get_ioc_trends(
     with lock:
         recent = list(_seen_ips)
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=hours)
 
     buckets: Dict[str, Dict[str, int]] = collections.defaultdict(lambda: collections.defaultdict(int))
@@ -271,7 +271,7 @@ async def get_ioc_trends(
     return {
         "hours": hours,
         "trend": trend,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -297,7 +297,7 @@ async def bulk_ip_lookup(
         except Exception as e:
             results.append({"ip": ip, "error": str(e)})
 
-    return {"results": results, "timestamp": datetime.utcnow().isoformat()}
+    return {"results": results, "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 @router.get("/feed-health")
@@ -325,5 +325,5 @@ async def get_feed_health(api_key: str = Depends(get_api_key)):
                 "server": client.server,
             }
         ],
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }

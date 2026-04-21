@@ -11,7 +11,7 @@ import hashlib
 import threading
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass, field, asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -217,7 +217,7 @@ class OTXClient:
 
     def _query_ip_reputation(self, ip: str) -> OTXIPReputation:
         """Query OTX for IP indicators."""
-        rep = OTXIPReputation(ip=ip, query_timestamp=datetime.utcnow().isoformat())
+        rep = OTXIPReputation(ip=ip, query_timestamp=datetime.now(timezone.utc).isoformat())
 
         # 1. General indicator data
         general = self._api_get(f"/indicators/IPv4/{ip}/general")
@@ -346,7 +346,7 @@ class OTXClient:
             else:
                 results[label] = OTXIPReputation(
                     ip=ip,
-                    query_timestamp=datetime.utcnow().isoformat(),
+                    query_timestamp=datetime.now(timezone.utc).isoformat(),
                     error="private_ip",
                 )
 

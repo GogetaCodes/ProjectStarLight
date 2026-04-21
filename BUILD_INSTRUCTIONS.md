@@ -1,5 +1,111 @@
 # AI Firewall - Build & Deployment Guide
 
+## Phase 2 Hardening Addendum (BF1 → BF8)
+
+This guide was authored during Phase 1. Phase 2 remediation (BF1 → BF8, see
+[FINDINGS_LEDGER.md](FINDINGS_LEDGER.md)) has changed several build-time and
+runtime details. **Read this section before the rest of the document.** Anywhere
+the legacy guide conflicts with the notes here, the hardening notes win.
+
+### What changed
+
+| Area                | Phase 1 guide says                                 | Phase 2 (BF1–BF8) reality                                                                                |
+|---------------------|----------------------------------------------------|----------------------------------------------------------------------------------------------------------|
+| Frontend tooling    | Create React App (`react-scripts 5`)               | **Vite 5.4** (`frontend/package.json`, `frontend/vite.config.ts`). Requires Node 20+.                     |
+| Frontend runtime    | `serve -s build -l 3000` (root node container)     | **`nginxinc/nginx-unprivileged:1.27-alpine`** on port **8080** (non-root UID 101, `frontend/nginx.conf`). |
+| API URL in bundle   | `REACT_APP_API_URL` baked at build time            | `REACT_APP_*` strings are purged. Runtime `/config.json` served by nginx; bundle is grep-clean.           |
+| Frontend health     | `GET /` on :3000                                   | `GET /healthz` on :8080 inside container (host port 3000 via compose mapping).                           |
+| Backend health      | `GET /health` (legacy)                             | `GET /healthz` (liveness, no auth) + `GET /readyz` (ML + manifest + DB ready).                           |
+| API authentication  | Single `API_KEY` env var                           | `API_KEYS` JSON (per-principal) + Redis-backed sliding-window rate limiter; legacy `API_KEY` still works. |
+| Audit log path      | `/tmp/audit.log`                                   | `/var/log/aegis/audit.log`; every event now carries `prev_hash` + `entry_hash` + Ed25519 Merkle root.    |
+| LLM weights         | Pulled ad hoc                                      | `scripts/pull_model.py` signs a manifest; backend verifies with Ed25519 at lifespan start.               |
+| Default secrets     | Hard-coded in `.env.example`                       | **`scripts/init-secrets.sh`** generates DB / signing keys / API keys and emits a `.env` + `secrets/`.    |
+| CI supply chain     | Not defined                                        | SPDX + CycloneDX SBOMs via syft, cosign keyless sign (OIDC), SLSA v1 provenance attestation.             |
+
+### Hardened bootstrap (replaces the Phase 1 "Quick Start")
+
+```bash
+# One-time: generate DB + API + Ed25519 signing keys, write .env and secrets/
+# Linux / macOS / WSL:
+./scripts/init-secrets.sh
+
+# Windows (native PowerShell — use this instead of Git-Bash, see note below):
+powershell -ExecutionPolicy Bypass -File scripts\init-secrets.ps1
+```
+
+> **Windows note:** Git-Bash on Windows frequently fails to run shell scripts with
+> `Error: Could not fork child process` / `exit code 0xC0000142`. This is a
+> well-known MSYS/Cygwin DLL-rebase issue, not a bug in the script. Use the
+> PowerShell port (`scripts/init-secrets.ps1`) instead — it produces byte-identical
+> `.secrets/` output and is the supported path on Windows hosts. Alternatively,
+> run the `.sh` version from inside a WSL2 Ubuntu shell.
+
+```bash
+
+# Build all services (buildx multi-stage; Node 20 + nginx-unprivileged for frontend)
+docker compose build
+
+# Launch
+docker compose up -d
+
+# Liveness + readiness
+curl http://localhost:8000/healthz        # backend (no auth)
+curl http://localhost:8000/readyz         # backend + ML + LLM manifest + DB
+curl -I http://localhost:3000/healthz     # frontend nginx → 200 "ok"
+
+# Verify security headers on the frontend (gate 19)
+curl -sI http://localhost:3000/ | grep -iE 'content-security|strict-transport|x-frame|x-content|referrer|permissions|coop|corp'
+
+# Verify the production bundle contains zero REACT_APP_* strings (gate 18)
+docker run --rm aegis-frontend sh -c \
+  "grep -rE 'REACT_APP_|process\\.env\\.REACT_APP' /usr/share/nginx/html || echo CLEAN"
+# Expect: CLEAN
+```
+
+### Frontend configuration at runtime (no rebuild required)
+
+The API base URL is resolved at page-load time from `/config.json` so one image
+ships everywhere. To point the dashboard at a non-default backend:
+
+```bash
+# Override /config.json at deploy time (bind-mount, no rebuild)
+echo '{"api_base":"https://api.example.mil/api/v1"}' > /srv/aegis/config.json
+docker run -d --name aegis-frontend \
+  -p 3000:8080 \
+  -v /srv/aegis/config.json:/usr/share/nginx/html/config.json:ro \
+  aegis-frontend:latest
+```
+
+The operator enters the API key via the Settings page — it is stored in
+`localStorage` only, never baked into the bundle, never written to env vars.
+
+### Supply-chain & audit validation (gate 22 / 25)
+
+```bash
+# SBOMs emitted by CI, but can be regenerated locally:
+syft docker:aegis-backend   -o spdx-json > backend.sbom.spdx.json
+syft docker:aegis-frontend  -o cyclonedx-json > frontend.sbom.cdx.json
+
+# Verify the LLM manifest Ed25519 signature (same check the backend runs on startup)
+python -m backend.llm.manifest --verify secrets/llm_manifest.json \
+       --pubkey secrets/llm_manifest_signing_key.pub
+
+# Verify an audit chain segment (tamper detection)
+python -m backend.utils.audit_chain --verify /var/log/aegis/audit.log
+```
+
+### Python / Node prerequisites for local development
+
+| Tool                | Version          | Notes                                                                 |
+|---------------------|------------------|-----------------------------------------------------------------------|
+| Python              | 3.11             | `pyproject.toml` pins the floor. Install `requirements.txt` in venv.  |
+| Node.js             | **20 LTS**       | Required by Vite 5 + TypeScript 5.7 (`tsconfig.json` target ES2022).  |
+| Docker Engine       | 24+              | Needed for BuildKit cache mounts used by `frontend/Dockerfile`.       |
+| `pysonar`           | latest           | Mandatory before every commit during batch-fix windows.               |
+| `cosign`, `syft`    | latest           | Supply-chain attestation (CI uses these; local dev optional).         |
+
+---
+
 ## Professional Build Instructions
 
 ### System Requirements Validation
@@ -195,7 +301,9 @@ docker compose ps
 curl http://localhost:8000/health
 ```
 
-The frontend will be accessible from your Windows browser at `http://localhost:3000`.
+The frontend will be accessible from your Windows browser at `http://localhost:3000`
+(the nginx-unprivileged container listens on 8080 internally; `docker-compose.yml`
+maps host `127.0.0.1:3000 → container 8080`).
 
 ---
 
@@ -327,8 +435,14 @@ docker build -f Dockerfile.capture -t ai-firewall-capture . --progress=plain
 
 **Issue:** Frontend build fails
 ```bash
-# Solution: Verify Node dependencies
-cd frontend && npm install && npm run build
+# Phase 2 (BF8): frontend is Vite 5 on Node 20. `npm run build` invokes
+# `tsc --noEmit && vite build`. A failed type-check stops the build before
+# Vite runs. Validate in one shot via Docker (no local Node needed):
+docker build -t aegis-frontend:test ./frontend
+
+# Or locally with Node 20+:
+cd frontend && npm ci && npm run build
+# Output: dist/ with content-hashed assets, dist/config.json (runtime API base).
 ```
 
 ### Step 4: Runtime Questions & Validation

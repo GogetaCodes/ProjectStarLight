@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Save, Key, Server, Database, Cpu, Wifi, RefreshCw } from 'lucide-react';
 import { fetchConfig, fetchHealth, fetchSystemVersion, HealthStatus, SystemVersion } from '../api/client';
+import { runtimeConfig } from '../runtimeConfig';
 
 const SettingsPage: React.FC = () => {
   const [apiKey, setApiKey] = useState(localStorage.getItem('apiKey') || '');
@@ -118,7 +119,7 @@ const SettingsPage: React.FC = () => {
           <div className="flex items-center justify-between">
             <span className="text-sm text-slate-400">API URL</span>
             <span className="text-sm text-slate-200 font-mono">
-              {process.env.REACT_APP_API_URL || 'http://localhost:8000'}
+              {runtimeConfig().api_base}
             </span>
           </div>
         </div>

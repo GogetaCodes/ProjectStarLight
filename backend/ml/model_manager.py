@@ -9,7 +9,7 @@ import json
 import time
 import threading
 from typing import Dict, Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import torch
@@ -181,7 +181,7 @@ class MLModelManager:
 
         result = {
             'flow_key': flow_key,
-            'timestamp': datetime.utcnow().isoformat(),
+            'timestamp': datetime.now(timezone.utc).isoformat(),
             'scores': {},
             'inference_times': {}
         }
@@ -320,6 +320,10 @@ class MLModelManager:
         features[2] = flow_dict.get('bytes', 0) / max(flow_dict.get('packets', 1), 1)
 
         return features
+
+    def extract_flow_features(self, flow_dict: Dict) -> np.ndarray:
+        """Public API for extracting flow feature vectors."""
+        return self._extract_flow_features(flow_dict)
 
     def _score_anomaly(self, features: np.ndarray) -> Optional[Dict]:
         """Score via anomaly detection engine (CUDA-stream-safe)."""
@@ -587,3 +591,45 @@ class MLModelManager:
         except Exception as e:
             logger.error(f"Error saving models: {e}")
             return False
+
+
+# ---------------------------------------------------------------------------
+# Canonical process-wide singleton (BF5 — closes PF-6)
+# ---------------------------------------------------------------------------
+# Every subsystem that needs to score flows (api.ml_routes, api.flow_routes,
+# backend.main lifespan) must go through ``get_model_manager()`` so only ONE
+# MLModelManager exists per process. Multiple instances would each load the
+# full XGBoost / CNN+BiLSTM / IsolationForest ensemble into memory and race
+# on the GPU, which is exactly what PF-6 flagged.
+#
+# Thread-safety: double-checked locking. The outer ``is None`` avoids taking
+# the lock on the hot path after initialization.
+
+_MANAGER_SINGLETON: Optional["MLModelManager"] = None
+_MANAGER_LOCK = threading.Lock()
+
+
+def get_model_manager() -> "MLModelManager":
+    """Return the process-wide MLModelManager, constructing + loading on first call."""
+    global _MANAGER_SINGLETON
+    if _MANAGER_SINGLETON is None:
+        with _MANAGER_LOCK:
+            if _MANAGER_SINGLETON is None:
+                mgr = MLModelManager()
+                # load_models() is idempotent and logs its own failures; we
+                # still want the instance cached even on partial load so that
+                # subsequent callers do not thrash the filesystem retrying.
+                try:
+                    mgr.load_models()
+                except Exception:  # noqa: BLE001 — load failures surface via /readyz
+                    logger.exception("MLModelManager.load_models() raised during singleton init")
+                _MANAGER_SINGLETON = mgr
+    return _MANAGER_SINGLETON
+
+
+def reset_model_manager_for_testing() -> None:
+    """Test-only hook to drop the cached singleton."""
+    global _MANAGER_SINGLETON
+    with _MANAGER_LOCK:
+        _MANAGER_SINGLETON = None
+

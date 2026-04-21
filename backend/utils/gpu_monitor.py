@@ -5,7 +5,7 @@ Integrates py3nvml for NVIDIA GPU metrics.
 import logging
 import time
 from typing import Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 
 try:
     import pynvml
@@ -88,7 +88,7 @@ class GPUMonitor:
                     "limit_watts": power_limit,
                 },
                 "status": status,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
         except Exception as e:
@@ -117,7 +117,7 @@ class GPUMonitor:
                 "limit_watts": None,
             },
             "status": "CPU Only",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     def get_all_gpu_status(self) -> Dict[int, Dict[str, Any]]:

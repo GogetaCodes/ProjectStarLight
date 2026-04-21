@@ -11,6 +11,35 @@ from pydantic_settings import BaseSettings
 logger = logging.getLogger(__name__)
 
 
+def _hydrate_secret_files() -> None:
+    """Populate env vars from Docker secret files when present.
+
+    Docker Compose mounts per-service secrets under /run/secrets/<name>. Any
+    variable named ``FOO`` whose ``FOO_FILE`` counterpart points at an
+    existing, non-empty file will be hydrated from that file's contents. This
+    lets the rest of the codebase keep reading plain env vars while the
+    container never needs the secret baked into its image or env.
+    """
+    for key, path in list(os.environ.items()):
+        if not key.endswith("_FILE"):
+            continue
+        target = key[:-5]
+        if os.environ.get(target):
+            continue
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                value = fh.read().strip()
+        except OSError:
+            continue
+        if value:
+            os.environ[target] = value
+
+
+_hydrate_secret_files()
+
+
 class Settings(BaseSettings):
     """Main configuration class."""
 
@@ -72,6 +101,7 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        extra = "ignore"
 
 
 # Global settings instance

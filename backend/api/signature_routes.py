@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel
 from typing import Dict, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from api.auth import get_api_key
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,7 @@ async def list_snort_rules(
     return {
         'count': len(rules),
         'rules': rules,
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': datetime.now(timezone.utc).isoformat()
     }
 
 
@@ -181,7 +181,7 @@ async def import_snort_rules(
         return {
             'imported_count': len(rules),
             'source': request.source,
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     except Exception as e:
@@ -248,7 +248,7 @@ async def upload_yara_rule(
         return {
             'rule_name': rule_name,
             'size_bytes': len(content),
-            'uploaded_at': datetime.utcnow().isoformat()
+            'uploaded_at': datetime.now(timezone.utc).isoformat()
         }
 
     except Exception as e:
@@ -276,7 +276,7 @@ async def list_yara_rules(
     return {
         'count': len(yara_rules),
         'rules': yara_rules,
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': datetime.now(timezone.utc).isoformat()
     }
 
 
@@ -326,7 +326,7 @@ async def test_rule(
             'flow': request.flow_dict,
             'matched_rules': matched,
             'match_count': len(matched),
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat()
         }
 
     except Exception as e:
@@ -363,7 +363,7 @@ async def query_signature_hits(
         },
         'hits': [],  # Would be populated from database
         'total_count': 0,
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': datetime.now(timezone.utc).isoformat()
     }
 
 
@@ -383,5 +383,5 @@ async def signature_engine_status(
     return {
         'status': 'healthy',
         'stats': stats,
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': datetime.now(timezone.utc).isoformat()
     }
