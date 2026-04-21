@@ -1,0 +1,53 @@
+# AEGIS Firewall — Findings Ledger
+# Kiroba Systems | SBIR Phase II Remediation
+
+**Baseline commit:** `3c0b9ee287c4d4b4c0c47bce9b57c26dcaecae13`
+**Branch strategy:** `fix/bfN-<slug>` branches from prior BF head.
+**Serena mode:** ACTIVE — `serena start-mcp-server --context=vscode` running (PID 32344, v1.1.2, 21 tools exposed, dashboard http://127.0.0.1:24283). Agent uses Serena symbolic tools where available, falls back to native VS Code tools for reads/edits.
+
+## Pre-Flight Baseline (Phase 0.3)
+
+| Check | Expected Failure | Result | Disposition |
+|-------|------------------|--------|-------------|
+| PF-1 `/healthz` in main.py | 0 matches | 0 matches | BF1 NEEDED |
+| PF-2 `_models_loaded = True` | 0 matches | 0 matches | BF1 NEEDED |
+| PF-3 NVIDIA unconditional in compose | matches | 2 matches | BF1 NEEDED |
+| PF-4 `REACT_APP_DEFAULT_API_KEY` in build args | matches | 16 matches | BF2/BF8 NEEDED |
+| PF-5 `THREAT_CLASSES` duplicates | >1 | 1 in threat_classifier.py + label_map in training_pipeline.py; contracts.py absent | BF3 NEEDED |
+| PF-6 `MLModelManager()` in flow_routes | match | 1 match (L32) | BF5 NEEDED |
+| PF-7 `/tmp` in audit_logging.py | match | 1 match (L13) | BF2 NEEDED |
+| PF-8 API key in client.ts | matches | 2 matches (L11, L14) | BF8 NEEDED |
+
+All eight BFs required. No findings closed on baseline.
+
+## Batch Fix Ledger
+
+| BF  | Findings Closed | Gate | Commit SHA | Date |
+|-----|----------------|------|------------|------|
+| BF1 | PF-1, PF-2, PF-3 (GPU split); zero-to-live compose + secrets + /healthz + /readyz + model load gate | `docker compose config` (x2) + py syntax | pending | 2026-04-21 |
+| BF2 |                |      |            |      |
+| BF3 |                |      |            |      |
+| BF4 |                |      |            |      |
+| BF5 |                |      |            |      |
+| BF6 |                |      |            |      |
+| BF7 |                |      |            |      |
+| BF8 |                |      |            |      |
+
+## Residual Risk (accepted, not gating Phase II)
+- ML-T02: multi-dataset harmonization — Phase II.5 deliverable
+- SE-DB02 partial: extended forensic retention — deployment-specific
+- SE-B02: tenant-scoped rate limiting — Phase III
+- LLM guardrails: full adversarial red-team corpus — parallel DoD effort
+
+## IP Assertion (DFARS 252.227-7018)
+**Restricted SBIR Data (developed at private expense under SBIR Phase I/II):**
+- `backend/ml/` — ML pipeline, canonical contracts module, model artifacts
+- `backend/llm/` — narrative generator, prompt templates, JSON schema
+- `backend/response/` — adaptive response / enforcement decision engine
+- `backend/capture/` — feature extraction pipeline (CICIDS2017 + OTX fusion)
+
+**Excluded from restriction (open-source components, respective licenses govern):**
+- Suricata / Snort integration code (GPL-2.0 upstream)
+- nginx configuration (BSD-2-Clause upstream)
+- Standard library and framework wrappers (FastAPI MIT, SQLAlchemy MIT, React MIT, Vite MIT, llama.cpp MIT)
+- `redis-py`, `httpx`, `xgboost`, `shap`, `cryptography` — respective OSS licenses

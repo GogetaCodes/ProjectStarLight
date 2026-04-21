@@ -1,0 +1,6 @@
+project_id: aegis-firewall
+language: python
+source_roots:
+  - backend
+  - frontend/src
+ignore_all_files_in_gitignore: true

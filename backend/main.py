@@ -1,4 +1,4 @@
-﻿"""
+"""
 FastAPI backend for AI Firewall.
 Main application entry point with API endpoints.
 """
@@ -76,12 +76,26 @@ async def lifespan(app: FastAPI):
     gpu_status = gpu_manager.get_status()
     logger.info(f"GPU Manager Status: {gpu_status}")
 
+    # Eager-load ML ensemble so /readyz can gate traffic until inference is hot.
+    # Uses the same singleton accessor that ml_routes relies on, preventing
+    # the first request from paying the cold-start cost (finding BF5 will
+    # unify this with a dedicated DI container).
+    global _models_loaded
+    try:
+        from api.ml_routes import get_model_manager
+        get_model_manager()
+        _models_loaded = True
+        logger.info("ML models loaded; readiness gate open.")
+    except Exception as exc:  # pragma: no cover — readiness stays closed on failure
+        _models_loaded = False
+        logger.exception("ML model load failed; /readyz will remain 503: %s", exc)
+
     log_audit_event(
         action="BACKEND_STARTED",
         actor="backend_service",
         resource="api",
         result="SUCCESS",
-        details=gpu_status
+        details={**gpu_status, "models_loaded": _models_loaded},
     )
 
     yield
@@ -244,8 +258,8 @@ _rate_limiter = _RateLimiter(
 async def audit_middleware(request: Request, call_next):
     """Log all API calls for audit trail with rate limiting."""
     try:
-        # Skip logging and rate limiting for health checks
-        if request.url.path in ["/health", "/docs", "/openapi.json"]:
+        # Skip logging and rate limiting for health/readiness probes and docs
+        if request.url.path in ["/health", "/healthz", "/readyz", "/docs", "/openapi.json"]:
             return await call_next(request)
 
         # Rate limiting
@@ -295,12 +309,65 @@ async def audit_middleware(request: Request, call_next):
 
 @app.get("/health", response_model=HealthCheckResponse)
 async def health_check() -> HealthCheckResponse:
-    """Health check endpoint - no auth required."""
+    """Legacy health check endpoint — kept for backward compatibility."""
     return HealthCheckResponse(
         status="healthy",
         timestamp=datetime.now(timezone.utc).isoformat(),
         version="1.0.0-phase2",
         gpu_status=gpu_manager.get_status()
+    )
+
+
+@app.get("/healthz", include_in_schema=False)
+async def healthz() -> JSONResponse:
+    """Liveness probe — 200 iff the process is serving.
+
+    Must remain trivial (no I/O, no locks) so an unhealthy dependency cannot
+    cause a liveness failure and trigger a container restart loop.
+    """
+    return JSONResponse(status_code=200, content={"status": "alive"})
+
+
+@app.get("/readyz", include_in_schema=False)
+async def readyz() -> JSONResponse:
+    """Readiness probe — 200 only when models are loaded and deps reachable.
+
+    Used as the backend healthcheck in docker-compose.yml and gated by
+    `depends_on: condition: service_healthy` for the frontend. A 503 here
+    keeps traffic away from a half-initialized backend.
+    """
+    checks: Dict[str, str] = {}
+    ok = True
+
+    checks["models_loaded"] = "ok" if _models_loaded else "pending"
+    if not _models_loaded:
+        ok = False
+
+    # Redis reachability — fast, bounded failure
+    try:
+        import redis
+        r = redis.Redis(
+            host=settings.REDIS_HOST,
+            port=settings.REDIS_PORT,
+            password=settings.REDIS_PASSWORD,
+            db=settings.REDIS_DB,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
+        r.ping()
+        checks["redis"] = "ok"
+    except Exception as exc:  # pragma: no cover — exercised in compose, not unit tests
+        ok = False
+        checks["redis"] = f"down: {type(exc).__name__}"
+
+    status_code = 200 if ok else 503
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "status": "ready" if ok else "not_ready",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "checks": checks,
+        },
     )
 
 
