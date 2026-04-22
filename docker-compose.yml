@@ -140,6 +140,13 @@ services:
       LLM_NARRATIVE_TIMEOUT_SECONDS: ${LLM_NARRATIVE_TIMEOUT_SECONDS:-30}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    dns:
+      # Docker Desktop's embedded resolver (127.0.0.11) does NOT forward
+      # reverse (PTR) DNS queries, which breaks IP-to-hostname resolution
+      # in the Traffic Monitor. Give the container public resolvers that
+      # answer PTR lookups so `socket.gethostbyaddr()` works.
+      - 1.1.1.1
+      - 8.8.8.8
     secrets:
       - db_password
       - redis_password
