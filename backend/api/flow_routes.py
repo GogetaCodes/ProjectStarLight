@@ -5,6 +5,10 @@ IP intelligence, and ML-based categorization with detailed explanations.
 import logging
 import json
 import math
+import socket
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Dict, List, Any, Optional
 from datetime import datetime, timezone
 
@@ -18,6 +22,76 @@ from integrations.otx_client import get_otx_client
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/flows", tags=["Flow Analysis"])
+
+# Hard ceiling on how many Redis stream entries we will walk in a single
+# ``list_flows`` request. Protects the API from unbounded work when the
+# capture stream is very long. The UI paginates far before this is hit.
+_FLOW_SCAN_CAP = 2000
+
+# ── Non-blocking reverse-DNS cache ────────────────────────────────────
+# Reverse DNS lookups can stall several seconds; we never block the API
+# request on them. The resolver keeps a TTL cache and farms real lookups
+# out to a small thread pool. First sighting of an IP returns ``None``
+# (and schedules a background lookup); subsequent requests find the
+# cached hostname. Misses cache for a shorter TTL so transient NXDOMAIN
+# gets retried.
+_DNS_CACHE_TTL_HIT = 3600    # 1h for successful lookups
+_DNS_CACHE_TTL_MISS = 300    # 5m for failed lookups
+_DNS_LOOKUP_TIMEOUT = 1.5    # seconds — hard cap per lookup
+_dns_cache: Dict[str, tuple[Optional[str], float]] = {}
+_dns_inflight: set[str] = set()
+_dns_lock = threading.Lock()
+_dns_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="rdns")
+
+
+def _resolve_reverse_dns(ip: str) -> Optional[str]:
+    """Return cached reverse-DNS name for ``ip`` or ``None``.
+
+    Non-blocking: a miss schedules a background lookup and returns
+    ``None`` immediately. The result is available on the next call.
+    """
+    now = time.monotonic()
+    with _dns_lock:
+        entry = _dns_cache.get(ip)
+        if entry is not None:
+            hostname, expires_at = entry
+            if now < expires_at:
+                return hostname
+        if ip in _dns_inflight:
+            return entry[0] if entry else None
+        _dns_inflight.add(ip)
+
+    def _worker() -> None:
+        hostname: Optional[str] = None
+        try:
+            socket.setdefaulttimeout(_DNS_LOOKUP_TIMEOUT)
+            hostname = socket.gethostbyaddr(ip)[0]
+        except Exception:
+            hostname = None
+        finally:
+            socket.setdefaulttimeout(None)
+        ttl = _DNS_CACHE_TTL_HIT if hostname else _DNS_CACHE_TTL_MISS
+        with _dns_lock:
+            _dns_cache[ip] = (hostname, time.monotonic() + ttl)
+            _dns_inflight.discard(ip)
+
+    _dns_executor.submit(_worker)
+    return entry[0] if entry else None
+
+
+def _is_public_ip(ip: str) -> bool:
+    """Return True for globally routable IPv4/IPv6 addresses.
+
+    Used to skip OTX enrichment for RFC1918 / link-local / loopback
+    addresses (OTX never has intel for those — the lookup is pure
+    overhead). Failures fall back to True so we never silently lose
+    enrichment on malformed addresses.
+    """
+    try:
+        import ipaddress
+        return ipaddress.ip_address(ip).is_global
+    except Exception:
+        return True
 
 # Lazy reference to response engine; the ML manager comes from the canonical
 # process-wide singleton in ``ml.model_manager`` (BF5 — closes PF-6).
@@ -445,6 +519,7 @@ def classify_ip(ip: str) -> IPIntelligence:
             is_private=is_private,
             is_loopback=is_loopback,
             is_multicast=is_multicast,
+            reverse_dns=_resolve_reverse_dns(ip),
             geo_hint=geo_hint,
         )
     except Exception:
@@ -537,14 +612,38 @@ async def list_flows(
     protocol: Annotated[Optional[str], Query()] = None,
     api_key: Annotated[str, Depends(get_api_key)] = "",
 ):
-    """List captured flows with enrichment. Reads from Redis capture stream."""
+    """List captured flows with enrichment. Reads from Redis capture stream.
+
+    Performance contract
+    --------------------
+    Under high packet volume the Redis capture stream can hold hundreds of
+    thousands of entries. To keep the UI responsive we:
+
+    * cap the Redis ``xrevrange`` read at :data:`_FLOW_SCAN_CAP`
+      regardless of the requested ``page`` (the cap is a generous
+      rolling window over the newest flows, not a hard total);
+    * filter the raw window first (cheap string ops);
+    * paginate BEFORE invoking per-flow ML scoring / OTX enrichment /
+      response-engine decisions (each of those was previously paid on
+      every read entry, turning a 1000-entry page-1 read into ~1000 ML
+      forward passes + OTX RTTs).
+
+    The result is O(page_size) expensive work per request instead of
+    O(page_size * page + constant).
+    """
     try:
         r = _get_redis()
 
-        # Read recent flows from Redis stream
-        raw_entries = r.xrevrange("capture:flows", count=page_size * page + 200)
+        # Rolling window cap — bounded so the cost does not grow with page.
+        scan_count = min(_FLOW_SCAN_CAP, page * page_size + 500)
+        raw_entries = r.xrevrange("capture:flows", count=scan_count)
 
-        flows: List[FlowAnalysis] = []
+        # ---- Phase 1: cheap parse + cheap filters ---------------------
+        # We parse every entry but only run string-level filters here.
+        # The expensive per-flow work (ML scoring, OTX enrichment,
+        # response engine) is deferred to Phase 3 so it only runs on
+        # the page_size-sized slice the caller asked for.
+        parsed: List[Dict[str, Any]] = []
         for entry_id, entry_data in raw_entries:
             try:
                 data = json.loads(entry_data.get("data", "{}"))
@@ -553,9 +652,57 @@ async def list_flows(
 
                 src = fd.get("src_ip", "0.0.0.0")
                 dst = fd.get("dst_ip", "0.0.0.0")
+                proto = fd.get("protocol", "UNKNOWN")
+
+                # Cheap string-level filters — drop before any parsing cost.
+                if src_ip and src_ip not in src:
+                    continue
+                if dst_ip and dst_ip not in dst:
+                    continue
+                if protocol and protocol.upper() != proto.upper():
+                    continue
+
+                classification_val = feat.get("classification", "") or "BENIGN"
+                if classification and classification.lower() != classification_val.lower():
+                    # If no classification in feat, re-scoring might change
+                    # this — but we defer that decision to Phase 3. Skip only
+                    # when an explicit classification is recorded and mismatches.
+                    if feat.get("classification"):
+                        continue
+
+                parsed.append({
+                    "entry_id": entry_id,
+                    "fd": fd,
+                    "feat": feat,
+                    "src": src,
+                    "dst": dst,
+                    "proto": proto,
+                    "classification_val": classification_val,
+                })
+            except Exception as e:
+                logger.debug(f"Skipping malformed flow entry: {e}")
+                continue
+
+        # ---- Phase 2: paginate ---------------------------------------
+        total_matched = len(parsed)
+        start = (page - 1) * page_size
+        end = start + page_size
+        page_slice = parsed[start:end]
+
+        # ---- Phase 3: expensive enrichment on the page slice only ----
+        flows: List[FlowAnalysis] = []
+        for rec in page_slice:
+            try:
+                entry_id = rec["entry_id"]
+                fd = rec["fd"]
+                feat = rec["feat"]
+                src = rec["src"]
+                dst = rec["dst"]
+                proto = rec["proto"]
+                classification_val = rec["classification_val"]
+
                 sp = int(fd.get("src_port", 0))
                 dp = int(fd.get("dst_port", 0))
-                proto = fd.get("protocol", "UNKNOWN")
                 app = fd.get("app_protocol")
                 pkts_s = int(fd.get("packets_sent", 0))
                 pkts_r = int(fd.get("packets_received", 0))
@@ -566,13 +713,11 @@ async def list_flows(
                 last = fd.get("last_seen", "")
                 state = fd.get("state", "UNKNOWN")
                 flags = fd.get("tcp_flags", "")
-
                 ttl_src = feat.get("ttl")
-                classification_val = feat.get("classification", "")
                 score = float(feat.get("threat_score", 0.0))
 
-                # If no classification from capture, try ML scoring
-                if not classification_val or classification_val == "BENIGN":
+                # ML scoring — only if not already classified upstream.
+                if not feat.get("classification") or classification_val == "BENIGN":
                     mgr = _get_ml_manager()
                     if mgr:
                         try:
@@ -591,7 +736,6 @@ async def list_flows(
                             if cls_info and cls_info.get('predicted_class'):
                                 classification_val = cls_info['predicted_class']
 
-                            # Auto-ingest embedding for the projector
                             try:
                                 from api.ml_routes import store_embedding_point
                                 store_embedding_point({
@@ -609,38 +753,33 @@ async def list_flows(
                         except Exception as ml_err:
                             logger.debug(f"ML scoring skipped for flow: {ml_err}")
 
-                if not classification_val:
-                    classification_val = "BENIGN"
-
-                # Apply filters
-                if src_ip and src_ip not in src:
-                    continue
-                if dst_ip and dst_ip not in dst:
-                    continue
+                # Post-ML classification filter / score filter.
                 if classification and classification.lower() != classification_val.lower():
                     continue
                 if min_score is not None and score < min_score:
-                    continue
-                if protocol and protocol.upper() != proto.upper():
                     continue
 
                 total_pkts = pkts_s + pkts_r
                 total_bytes = bs + br_
 
-                # OTX threat intelligence enrichment
-                otx_data = enrich_with_otx(src, dst, score, classification_val)
+                # OTX enrichment — skip for RFC1918 pairs (they are
+                # never going to have public threat intel and the
+                # lookup is the single biggest cost here).
+                if _is_public_ip(src) or _is_public_ip(dst):
+                    otx_data = enrich_with_otx(src, dst, score, classification_val)
+                else:
+                    otx_data = OTXEnrichment(enabled=False)
                 if otx_data.score_adjustment > 0:
                     score = min(score + otx_data.score_adjustment, 1.0)
                 if otx_data.reclassification_hint:
                     classification_val = otx_data.reclassification_hint
 
-                # Adaptive Response Engine decision
                 resp_action = None
                 resp_reason = None
-                re = _get_response_engine()
-                if re:
+                re_engine = _get_response_engine()
+                if re_engine:
                     try:
-                        decision = re.decide(
+                        decision = re_engine.decide(
                             classification=classification_val,
                             confidence=score,
                             src_ip=src,
@@ -691,17 +830,12 @@ async def list_flows(
                 )
                 flows.append(analysis)
             except Exception as e:
-                logger.debug(f"Skipping malformed flow entry: {e}")
+                logger.debug(f"Skipping malformed flow entry during enrichment: {e}")
                 continue
 
-        # Paginate
-        start = (page - 1) * page_size
-        end = start + page_size
-        page_flows = flows[start:end]
-
         return FlowListResponse(
-            flows=page_flows,
-            total=len(flows),
+            flows=flows,
+            total=total_matched,
             page=page,
             page_size=page_size,
         )

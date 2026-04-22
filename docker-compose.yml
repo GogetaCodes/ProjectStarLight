@@ -132,6 +132,14 @@ services:
       GPU_ENABLED: "false"
       MODEL_CACHE_DIR: /var/lib/aegis/models
       AUDIT_LOG_DIR: /var/log/aegis/audit
+      # LLM (Gemma 4) — host-resident Ollama server. Override the URL if
+      # Ollama runs elsewhere. host.docker.internal works on Docker Desktop
+      # (Windows/macOS) and via extra_hosts below on Linux.
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-gemma4:e4b}
+      LLM_NARRATIVE_TIMEOUT_SECONDS: ${LLM_NARRATIVE_TIMEOUT_SECONDS:-30}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     secrets:
       - db_password
       - redis_password
@@ -163,13 +171,14 @@ services:
       dockerfile: Dockerfile.capture
     restart: unless-stopped
     container_name: aegis-capture
-    # NOTE: Default is bridge mode (aegis-net) for cross-platform dev parity
-    # (Docker Desktop for Windows / macOS does not honor `network_mode: host`).
-    # In bridge mode the container captures ONLY its own veth traffic — enough
-    # for synthetic pcap replay + pipeline smoke tests. For real line-rate host
-    # capture on Linux, use the Phase 3 production override:
-    #     docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-    # which flips this service to `network_mode: host` + REDIS_HOST=127.0.0.1.
+    # NOTE: On Docker Desktop (Windows/macOS), bridge-mode capture only sees
+    # 172.18.x veth traffic. For real LAN capture, run `backend/capture_service.py`
+    # on the host (see docs/ml/ for setup). This service is therefore gated behind
+    # a profile and only starts on explicit request:
+    #   docker compose --profile container-capture up -d
+    # On Linux with host networking, use:
+    #   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile container-capture up -d
+    profiles: ["container-capture"]
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       REDIS_HOST: ${CAPTURE_REDIS_HOST:-redis}
@@ -196,7 +205,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE: ${VITE_API_BASE:-/api}
+        VITE_API_BASE: ${VITE_API_BASE-}
     restart: unless-stopped
     container_name: aegis-frontend
     ports:

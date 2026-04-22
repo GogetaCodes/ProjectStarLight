@@ -3,7 +3,11 @@
 # :8080 via nginxinc/nginx-unprivileged (non-root). The API base URL is
 # resolved at runtime from /config.json so one image ships everywhere.
 
-ARG VITE_API_BASE=/api
+# The API base prefix prepended to every axios request. Leave empty ("") so
+# the axios calls to `/api/v1/...` go to the same origin, where nginx proxies
+# `/api/` -> http://backend:8000 (see nginx.conf). Setting a non-empty value
+# would cause duplicated paths like `/api/api/v1/...`.
+ARG VITE_API_BASE=""
 
 FROM node:20-alpine AS builder
 WORKDIR /app

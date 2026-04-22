@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, Filter, Pause, Play, ArrowUpDown } from 'lucide-react';
+import { Filter, Pause, Play, ArrowUpDown } from 'lucide-react';
 import { fetchCaptureStats, fetchFlows, CaptureStats, FlowAnalysis } from '../api/client';
 
 interface FlowEntry {
   id: string;
   src_ip: string;
   src_port: number;
+  src_host: string | null;
   dst_ip: string;
   dst_port: number;
+  dst_host: string | null;
   protocol: string;
   packets: number;
   bytes: number;
@@ -20,8 +22,10 @@ const toFlowEntry = (f: FlowAnalysis): FlowEntry => ({
   id: f.flow_id,
   src_ip: f.src_ip,
   src_port: f.src_port,
+  src_host: f.src_intel?.reverse_dns ?? null,
   dst_ip: f.dst_ip,
   dst_port: f.dst_port,
+  dst_host: f.dst_intel?.reverse_dns ?? null,
   protocol: f.protocol,
   packets: f.packets_sent + f.packets_received,
   bytes: f.bytes_sent + f.bytes_received,
@@ -35,27 +39,61 @@ const TrafficPage: React.FC = () => {
   const [paused, setPaused] = useState(false);
   const [capture, setCapture] = useState<CaptureStats | null>(null);
   const [filter, setFilter] = useState('');
+  const [debouncedFilter, setDebouncedFilter] = useState('');
   const [sortCol, setSortCol] = useState<keyof FlowEntry>('timestamp');
   const [sortAsc, setSortAsc] = useState(false);
   const [page, setPage] = useState(1);
+  const [pageSize] = useState(50);
+  const [total, setTotal] = useState(0);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  // Debounce the filter box so typing does not hammer the backend.
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedFilter(filter.trim()), 300);
+    return () => clearTimeout(t);
+  }, [filter]);
+
+  // Reset to page 1 whenever the active filter changes.
+  useEffect(() => { setPage(1); }, [debouncedFilter]);
 
   const poll = useCallback(() => {
     if (paused) return;
-    fetchFlows({ page, page_size: 100 })
+    setLoading(true);
+
+    // Route the user filter to the backend so pagination + search work
+    // across the full capture stream, not just the current page in memory.
+    // If the filter parses as an IP substring we treat it as src_ip;
+    // otherwise we forward it as a classification hint.
+    const params: Record<string, unknown> = { page, page_size: pageSize };
+    if (debouncedFilter) {
+      if (/^[\d.:]+$/.test(debouncedFilter)) {
+        params.src_ip = debouncedFilter;
+      } else {
+        params.classification = debouncedFilter;
+      }
+    }
+
+    fetchFlows(params)
       .then((r) => {
         setFlows(r.data.flows.map(toFlowEntry));
+        setTotal(r.data.total || 0);
         setError('');
       })
-      .catch((e) => setError(e?.response?.data?.detail || 'Failed to fetch flows'));
+      .catch((e) => setError(e?.response?.data?.detail || 'Failed to fetch flows'))
+      .finally(() => setLoading(false));
     fetchCaptureStats().then((r) => setCapture(r.data)).catch(() => {});
-  }, [paused, page]);
+  }, [paused, page, pageSize, debouncedFilter]);
 
   useEffect(() => {
     poll();
-    const id = setInterval(poll, 2000);
+    // 5s poll is plenty for a flow monitor and avoids request overlap
+    // when the backend is enriching a deep page.
+    const id = setInterval(poll, 5000);
     return () => clearInterval(id);
   }, [poll]);
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   const scoreColor = (s: number) =>
     s < 0.3 ? 'text-emerald-400' : s < 0.6 ? 'text-amber-400' : s < 0.8 ? 'text-orange-400' : 'text-red-400';
@@ -80,6 +118,9 @@ const TrafficPage: React.FC = () => {
   };
 
   const filtered = flows
+    // Backend already applied src_ip / classification filters; the local
+    // pass is kept only for instant-feel substring matches on the current
+    // page (e.g. refining by dst_ip or protocol before the debounce fires).
     .filter((f) => {
       if (!filter) return true;
       const q = filter.toLowerCase();
@@ -135,7 +176,7 @@ const TrafficPage: React.FC = () => {
             className="w-full pl-10 pr-4 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50"
           />
         </div>
-        <span className="text-xs text-slate-600">{filtered.length} flows</span>
+        <span className="text-xs text-slate-600">{filtered.length} flows shown / {total.toLocaleString()} matched</span>
       </div>
 
       {error && (
@@ -145,21 +186,38 @@ const TrafficPage: React.FC = () => {
       )}
 
       {/* Pagination */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
         <button
           onClick={() => setPage((p) => Math.max(1, p - 1))}
-          disabled={page <= 1}
+          disabled={page <= 1 || loading}
           className="px-3 py-1.5 text-xs bg-slate-800 text-slate-300 rounded-lg disabled:opacity-40"
         >
           Prev
         </button>
-        <span className="text-xs text-slate-500">Page {page}</span>
+        <span className="text-xs text-slate-500">
+          Page {page} of {totalPages}
+          {total > 0 && <span className="text-slate-600"> · {total.toLocaleString()} matched</span>}
+          {loading && <span className="ml-2 text-cyan-400">loading…</span>}
+        </span>
         <button
-          onClick={() => setPage((p) => p + 1)}
-          className="px-3 py-1.5 text-xs bg-slate-800 text-slate-300 rounded-lg"
+          onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+          disabled={page >= totalPages || loading}
+          className="px-3 py-1.5 text-xs bg-slate-800 text-slate-300 rounded-lg disabled:opacity-40"
         >
           Next
         </button>
+        <div className="flex items-center gap-1 ml-2">
+          {[1, Math.max(1, totalPages), totalPages].filter((v, i, a) => a.indexOf(v) === i && v !== page).slice(0, 2).map((p) => (
+            <button
+              key={p}
+              onClick={() => setPage(p)}
+              disabled={loading}
+              className="px-2 py-1 text-xs text-slate-500 hover:text-slate-300 disabled:opacity-40"
+            >
+              {p === totalPages ? `Last (${p})` : p === 1 ? 'First' : p}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Table */}
@@ -192,7 +250,7 @@ const TrafficPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.slice(0, 100).map((f) => (
+              {filtered.map((f) => (
                 <tr
                   key={f.id}
                   className="border-b border-slate-800/50 hover:bg-slate-800/40 transition-colors"

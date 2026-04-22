@@ -11,6 +11,7 @@ import {
   Shield,
   Boxes,
   Globe,
+  FlaskConical,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
   { to: '/signatures', icon: FileText, label: 'Signatures' },
   { to: '/embeddings', icon: Boxes, label: 'Embedding Projector' },
   { to: '/threat-intel', icon: Globe, label: 'Threat Intel' },
+  { to: '/score', icon: FlaskConical, label: 'Flow Scoring' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
 

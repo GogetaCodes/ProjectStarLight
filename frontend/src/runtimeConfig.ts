@@ -13,8 +13,12 @@ export interface RuntimeConfig {
   api_base: string;
 }
 
+// BF8: api_base is a URL prefix prepended by axios baseURL. The client
+// call sites already include the full `/api/v1/...` path, so the default
+// prefix must be empty ("") to avoid `/api/api/v1/...` duplication. Nginx
+// handles the proxy of `/api/` -> http://backend:8000 on the same origin.
 const DEFAULT_CONFIG: RuntimeConfig = {
-  api_base: '/api',
+  api_base: '',
 };
 
 let cached: RuntimeConfig | null = null;

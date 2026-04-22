@@ -45,11 +45,18 @@ logger = logging.getLogger(__name__)
 
 # System instructions sent with every request. Kept short and static so
 # they cannot be confused with user-supplied (attacker-controlled) text.
+#
+# NOTE: Tuned for Gemma 4 (gemma4:4b default). Gemma 4 follows terse
+# imperative instructions and schema-constrained JSON output well; we
+# therefore keep the system turn compact and explicitly forbid any
+# prose outside the JSON envelope.
 _SYSTEM_INSTRUCTIONS = (
-    "You are AEGIS, a cybersecurity analyst. Summarize the structured "
-    "threat context the user provides in 2-3 sentences. Respond with JSON "
-    "matching the provided schema. Do not invent facts. Use only the "
-    "severity and recommended_action values enumerated in the schema."
+    "You are AEGIS, a cybersecurity analyst. "
+    "Summarize the structured threat context in 2-3 sentences. "
+    "Respond with a single JSON object conforming to the provided schema. "
+    "Do not emit markdown, code fences, commentary, or any text outside the JSON. "
+    "Do not invent facts. "
+    "Use only the severity and recommended_action values enumerated in the schema."
 )
 
 
@@ -151,7 +158,14 @@ class NarrativeGenerator:
         timeout_seconds: Optional[float] = None,
     ) -> None:
         self.ollama_url = (ollama_url or os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
-        self.model_name = model_name or os.environ.get("LLM_MODEL_NAME") or "llama3.1:8b-instruct-q4_K_M"
+        # Default upgraded to Gemma 4 E4B (SBIR Phase II migration, 2026-04-21).
+        # Overridable via LLM_MODEL_NAME. Rationale: fits 8GB VRAM alongside
+        # the ML ensemble, native function calling, stronger JSON compliance
+        # than llama3.1:8b-instruct at the same or smaller footprint.
+        # Official Ollama tag is ``gemma4:e4b`` (E = "effective" parameters,
+        # 4.5B active / 8B with embeddings). Use ``gemma4:e2b`` on tighter
+        # VRAM budgets (<6 GB free) at the cost of reasoning quality.
+        self.model_name = model_name or os.environ.get("LLM_MODEL_NAME") or "gemma4:e4b"
         self.timeout_seconds = float(
             timeout_seconds
             if timeout_seconds is not None

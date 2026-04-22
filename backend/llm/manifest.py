@@ -8,7 +8,7 @@ or an Ollama model tag pinned to a digest) are described by a manifest
 JSON document:
 
     {
-      "model_name":   "llama3.1-8b-instruct-q4_k_m",
+      "model_name":   "gemma4-e4b-instruct-q4_k_m",
       "model_digest": "sha256:abcdef...",
       "file_size":    4912345678,
       "created_at":   "2026-04-21T00:00:00Z",

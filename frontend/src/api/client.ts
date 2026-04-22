@@ -122,7 +122,9 @@ export interface ThreatExplanation {
 
 // ── API Functions ──────────────────────────────────────────────────────
 
-export const fetchHealth = () => api.get<HealthStatus>('/health');
+// Backend liveness is exposed via the nginx same-origin proxy at /backend/healthz
+// (see frontend/nginx.conf). Upstream is FastAPI's /healthz.
+export const fetchHealth = () => api.get<HealthStatus>('/backend/healthz');
 
 export const fetchCaptureStats = () => api.get<CaptureStats>('/api/v1/capture/stats');
 
@@ -429,5 +431,62 @@ export const bulkLookupIPs = (ips: string[]) =>
 
 export const fetchFeedHealth = () =>
   api.get<FeedHealth>('/api/v1/threat-intel/feed-health');
+
+// ── Flow Scoring (direct-field form, mirrors FlowAnalysisRequest) ─────
+
+export interface FlowScoreRequest {
+  src_ip: string;
+  dst_ip: string;
+  src_port: number;
+  dst_port: number;
+  protocol: string;
+  duration: number;
+  packets: number;
+  total_bytes: number;
+  tcp_flags?: string;
+}
+
+export interface FlowScoreDetailedResponse {
+  flow_key: string;
+  timestamp: string;
+  anomaly_score: number | null;
+  classification: { predicted_class: string; confidence: number } | null;
+  payload_risk: number | null;
+  behavioral_risk: number | null;
+  ensemble_threat_score: number;
+  recommended_action: string;
+  inference_time_ms: number;
+}
+
+export const scoreFlowDirect = (data: FlowScoreRequest) =>
+  api.post<FlowScoreDetailedResponse>('/api/v1/ml/score-flow', data);
+
+// ── Training Data ─────────────────────────────────────────────────────
+
+export interface TrainingDataSubmission {
+  flow: FlowScoreRequest;
+  operator_label: string;
+  confidence: number;
+  notes?: string;
+  score_result?: Record<string, unknown>;
+}
+
+export interface TrainingDataResponse {
+  status: string;
+  labeled_flow_count: number;
+  timestamp: string;
+}
+
+export interface TrainingDataStats {
+  total: number;
+  label_distribution: Record<string, number>;
+  timestamp: string;
+}
+
+export const submitTrainingData = (data: TrainingDataSubmission) =>
+  api.post<TrainingDataResponse>('/api/v1/ml/training-data', data);
+
+export const fetchTrainingDataStats = () =>
+  api.get<TrainingDataStats>('/api/v1/ml/training-data/stats');
 
 export default api;

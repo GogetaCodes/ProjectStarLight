@@ -4,7 +4,10 @@ ML Model API Routes - Expose threat detection models via REST endpoints.
 from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel, Field
 from typing import Dict, List, Optional
+import json
 import logging
+import os
+import threading
 from datetime import datetime, timezone
 
 from ml.model_manager import MLModelManager, get_model_manager
@@ -219,14 +222,10 @@ class EmbeddingProjectorResponse(BaseModel):
 
 
 _EMBEDDING_STORE: List[Dict] = []
-_EMBEDDING_LOCK = None
+_EMBEDDING_LOCK = threading.Lock()
 
 
 def _get_embedding_lock():
-    import threading
-    global _EMBEDDING_LOCK
-    if _EMBEDDING_LOCK is None:
-        _EMBEDDING_LOCK = threading.Lock()
     return _EMBEDDING_LOCK
 
 
@@ -347,5 +346,139 @@ async def get_embedding_metadata(api_key: str = Depends(get_api_key)):
         "class_distribution": class_counts,
         "avg_anomaly_score": round(avg_score, 4),
         "threat_classes": list(class_counts.keys()),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+# ── Training Data Endpoints ─────────────────────────────────────────────────
+
+class TrainingFlowRequest(BaseModel):
+    """Flow fields for a training-data submission (mirrors FlowAnalysisRequest)."""
+    src_ip: str
+    dst_ip: str
+    src_port: int
+    dst_port: int
+    protocol: str
+    duration: float
+    packets: int
+    total_bytes: int
+    tcp_flags: Optional[str] = None
+
+
+class TrainingDataSubmission(BaseModel):
+    """Operator-labeled flow for ingestion into the persistent training dataset."""
+    flow: TrainingFlowRequest
+    operator_label: str = Field(..., description="Human-verified classification label", max_length=100)
+    confidence: float = Field(1.0, ge=0.0, le=1.0, description="Operator confidence 0-1")
+    notes: Optional[str] = Field(None, max_length=2000)
+    score_result: Optional[Dict] = Field(None, description="ML score if already computed")
+
+
+class TrainingDataResponse(BaseModel):
+    status: str
+    labeled_flow_count: int
+    timestamp: str
+
+
+_TRAINING_DATA_LOCK = threading.Lock()
+
+
+def _get_training_lock():
+    return _TRAINING_DATA_LOCK
+
+
+def _training_data_path() -> str:
+    cache_dir = os.environ.get("MODEL_CACHE_DIR", "/var/lib/aegis/models")
+    td_dir = os.path.join(cache_dir, "training_data")
+    os.makedirs(td_dir, exist_ok=True)
+    return os.path.join(td_dir, "labeled_flows.jsonl")
+
+
+@router.post("/training-data", response_model=TrainingDataResponse)
+async def submit_training_data(
+    submission: TrainingDataSubmission,
+    api_key: str = Depends(get_api_key),
+) -> TrainingDataResponse:
+    """
+    Persist a human-labeled flow to the training dataset.
+
+    Records are appended to MODEL_CACHE_DIR/training_data/labeled_flows.jsonl.
+    The next offline training run will incorporate these samples as ground-truth
+    labels. Flows marked BENIGN by an operator contribute to the known-good
+    baseline; other labels refine threat-class boundaries.
+    """
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "operator_label": submission.operator_label.upper(),
+        "confidence": submission.confidence,
+        "notes": submission.notes,
+        "flow": {
+            "src_ip": submission.flow.src_ip,
+            "dst_ip": submission.flow.dst_ip,
+            "src_port": submission.flow.src_port,
+            "dst_port": submission.flow.dst_port,
+            "protocol": submission.flow.protocol,
+            "duration": submission.flow.duration,
+            "packets": submission.flow.packets,
+            "total_bytes": submission.flow.total_bytes,
+            "tcp_flags": submission.flow.tcp_flags,
+        },
+        "score_result": submission.score_result,
+    }
+
+    labeled_path = _training_data_path()
+    lock = _get_training_lock()
+    with lock:
+        with open(labeled_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+        with open(labeled_path, "r", encoding="utf-8") as fh:
+            count = sum(1 for ln in fh if ln.strip())
+
+    logger.info(
+        "Training sample added: label=%s flow=%s:%d->%s:%d total=%d",
+        record["operator_label"],
+        record["flow"]["src_ip"], record["flow"]["src_port"],
+        record["flow"]["dst_ip"], record["flow"]["dst_port"],
+        count,
+    )
+
+    return TrainingDataResponse(
+        status="accepted",
+        labeled_flow_count=count,
+        timestamp=record["timestamp"],
+    )
+
+
+@router.get("/training-data/stats")
+async def get_training_data_stats(api_key: str = Depends(get_api_key)) -> Dict:
+    """Return label distribution and total count for the labeled training dataset."""
+    labeled_path = _training_data_path()
+    if not os.path.exists(labeled_path):
+        return {
+            "total": 0,
+            "label_distribution": {},
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+    label_dist: Dict[str, int] = {}
+    total = 0
+    lock = _get_training_lock()
+    with lock:
+        with open(labeled_path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    lbl = rec.get("operator_label", "UNKNOWN")
+                    label_dist[lbl] = label_dist.get(lbl, 0) + 1
+                    total += 1
+                except Exception:
+                    pass
+
+    return {
+        "total": total,
+        "label_distribution": label_dist,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
