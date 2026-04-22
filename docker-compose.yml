@@ -129,7 +129,10 @@ services:
       INFLUX_ORG: aegis
       INFLUX_BUCKET: aegis_metrics
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
-      GPU_ENABLED: "false"
+      GPU_ENABLED: "${GPU_ENABLED:-true}"
+      GPU_DEVICE_ID: "${GPU_DEVICE_ID:-0}"
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
       MODEL_CACHE_DIR: /var/lib/aegis/models
       AUDIT_LOG_DIR: /var/log/aegis/audit
       # LLM (Gemma 4) — host-resident Ollama server. Override the URL if
@@ -138,6 +141,10 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       LLM_MODEL_NAME: ${LLM_MODEL_NAME:-gemma4:e4b}
       LLM_NARRATIVE_TIMEOUT_SECONDS: ${LLM_NARRATIVE_TIMEOUT_SECONDS:-30}
+    env_file:
+      # Threat-intel API keys (OTX, future providers). File is gitignored;
+      # see threat_intel_secrets.env.example for the template.
+      - threat_intel_secrets.env
     extra_hosts:
       - "host.docker.internal:host-gateway"
     dns:
@@ -159,6 +166,17 @@ services:
       - audit_logs:/var/log/aegis/audit
     ports:
       - "127.0.0.1:8000:8000"
+    # Expose the host NVIDIA GPU to the backend. Requires the NVIDIA
+      # Container Toolkit (nvidia-docker) on the host. On Docker Desktop
+      # for Windows this is automatic once WSL2 + the NVIDIA GPU driver
+      # are installed. Override GPU_ENABLED=false to fall back to CPU.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

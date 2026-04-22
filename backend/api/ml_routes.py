@@ -117,18 +117,57 @@ async def get_model_status(api_key: str = Depends(get_api_key)) -> Dict:
     Get status of all ML models.
 
     Returns:
-        Model availability, performance metrics, GPU status
+        Model availability, performance metrics, GPU status, and
+        (when present) the training manifest written by
+        ``backend/ml/train_models.py`` so the UI can surface training
+        provenance, dataset composition, and artifact set.
     """
     manager = get_model_manager()
 
     try:
         stats = manager.get_performance_stats()
+
+        # Training manifest (optional — only present if models were trained
+        # via the bundled pipeline). Safe to return as-is; it contains no
+        # secrets.
+        manifest: Dict = {}
+        try:
+            manifest_path = os.path.join(manager.models_dir, "training_manifest.json")
+            if os.path.exists(manifest_path):
+                with open(manifest_path, "r") as fh:
+                    manifest = json.load(fh)
+        except Exception as e:  # noqa: BLE001 — non-fatal
+            logger.warning(f"Could not read training manifest: {e}")
+
+        # Catalogue deep-learning artifacts so the UI can tell the user
+        # what lives on disk regardless of whether it is currently loaded.
+        artifacts: List[Dict] = []
+        try:
+            for entry in sorted(os.listdir(manager.models_dir)):
+                full = os.path.join(manager.models_dir, entry)
+                if entry.startswith("_") or entry == "training_manifest.json":
+                    continue
+                st = os.stat(full)
+                artifacts.append({
+                    "name": entry,
+                    "kind": "directory" if os.path.isdir(full) else "file",
+                    "size_bytes": st.st_size if not os.path.isdir(full) else None,
+                    "modified_utc": datetime.fromtimestamp(
+                        st.st_mtime, tz=timezone.utc
+                    ).isoformat(),
+                })
+        except FileNotFoundError:
+            pass
+
         return {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "models": stats['model_status'],
             "inference_latencies_ms": stats['inference_latencies_ms'],
             "gpu_device": stats['gpu_device'],
-            "gpu_status": stats['gpu_info']
+            "gpu_status": stats['gpu_info'],
+            "training_manifest": manifest,
+            "artifacts": artifacts,
+            "models_dir": manager.models_dir,
         }
 
     except Exception as e:

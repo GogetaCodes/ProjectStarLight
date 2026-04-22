@@ -91,7 +91,11 @@ class ModelTrainingPipeline:
                            f"Available columns: {list(df.columns[:10])}...")
 
         # Label mapping (canonical contract — BF3 / PF-5).
-        from backend.ml.contracts import LABEL_TO_CLASS_ID
+        try:
+            from backend.ml.contracts import LABEL_TO_CLASS_ID
+        except ModuleNotFoundError:
+            # Container layout exposes the package as top-level `ml`.
+            from ml.contracts import LABEL_TO_CLASS_ID
         label_map = LABEL_TO_CLASS_ID
 
         df['threat_class'] = df[label_col].map(label_map).fillna(0).astype(int)
@@ -152,9 +156,12 @@ class ModelTrainingPipeline:
 
         # Evaluate
         if X_val is not None and y_val is not None:
-            metrics = classifier.evaluate(X_val, y_val)
-            logger.info(f"Validation Accuracy: {metrics['accuracy']:.4f}")
-            logger.info(f"Validation F1: {metrics['macro_f1']:.4f}")
+            try:
+                metrics = classifier.evaluate(X_val, y_val)
+                logger.info(f"Validation Accuracy: {metrics['accuracy']:.4f}")
+                logger.info(f"Validation F1: {metrics['macro_f1']:.4f}")
+            except Exception as e:  # noqa: BLE001 — don't block save on eval glitches
+                logger.warning(f"Validation evaluation skipped: {e}")
 
         # Save
         clf_path = os.path.join(self.output_dir, 'threat_classifier.json')
@@ -174,7 +181,7 @@ class ModelTrainingPipeline:
         engine.train(
             X_train, y_train,
             X_val, y_val,
-            epochs=30,
+            epochs=5,
             batch_size=256 if 'cuda' in self.device else 64,
             learning_rate=0.001
         )
@@ -222,8 +229,31 @@ class ModelTrainingPipeline:
         self.train_threat_classifier(X_train, y_train, X_val, y_val)
 
         # 4. Train payload analyzer (if payload data available)
-        # Note: CICIDS2017 doesn't have raw payloads, so we skip in Phase 2
-        logger.warning("Payload analyzer training skipped (CICIDS2017 lacks raw payloads)")
+        # CICIDS2017 doesn't have raw payloads; train on a small synthetic
+        # bootstrap batch so the CNN/LSTM weights exist on disk and the
+        # model loads. Real production training should use a payload-bearing
+        # dataset (e.g. DAPT2020 or custom pcaps).
+        try:
+            logger.info("Bootstrap-training payload analyzer on synthetic data...")
+            rng = np.random.default_rng(42)
+            n = 2048
+            seq_len = 1024
+            # Class 0 = benign (ascii-like), Class 1 = malicious (high-entropy)
+            benign = rng.integers(32, 127, size=(n // 2, seq_len), dtype=np.int64)
+            malicious = rng.integers(0, 256, size=(n // 2, seq_len), dtype=np.int64)
+            X_pay = np.vstack([benign, malicious]).astype(np.int64)
+            y_pay = np.concatenate([
+                np.zeros(n // 2, dtype=np.int64),
+                np.ones(n // 2, dtype=np.int64),
+            ])
+            idx = rng.permutation(n)
+            X_pay, y_pay = X_pay[idx], y_pay[idx]
+            split = int(0.8 * n)
+            self.train_payload_analyzer(
+                X_pay[:split], y_pay[:split], X_pay[split:], y_pay[split:]
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Payload analyzer bootstrap skipped: {e}")
 
         logger.info("=" * 60)
         logger.info("PHASE 2 MODEL TRAINING COMPLETE")

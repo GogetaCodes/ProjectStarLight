@@ -138,7 +138,36 @@ export const fetchConfig = () => api.get<Record<string, any>>('/api/v1/config');
 export const scoreFlow = (data: MLScoreRequest) =>
   api.post<MLScoreResponse>('/api/v1/ml/score-flow', data);
 
-export const fetchMLStatus = () => api.get('/api/v1/ml/status');
+export interface MLStatus {
+  timestamp: string;
+  models: Record<string, boolean>;
+  inference_latencies_ms: Record<string, number>;
+  gpu_device: string;
+  gpu_status: {
+    cuda_available: boolean;
+    device_count: number;
+    fallback_to_cpu: boolean;
+    devices: unknown[];
+    gpu_info: Record<string, unknown>;
+    current_device: string;
+  };
+  training_manifest?: {
+    trained_at_utc?: string;
+    duration_seconds?: number;
+    rows_used?: number;
+    source_csvs?: string[];
+    artifacts?: string[];
+  };
+  artifacts?: Array<{
+    name: string;
+    kind: 'file' | 'directory';
+    size_bytes: number | null;
+    modified_utc: string;
+  }>;
+  models_dir?: string;
+}
+
+export const fetchMLStatus = () => api.get<MLStatus>('/api/v1/ml/status');
 
 // Signatures
 export const fetchSignatureRules = (params?: {

@@ -348,10 +348,16 @@ class ThreatClassifier:
         accuracy = (y_pred == y_test).mean()
         macro_f1 = f1_score(y_test, y_pred, average='macro', zero_division=0)
 
-        # Per-class metrics
+        # Per-class metrics - restrict to labels actually present (train/test may not cover all classes)
+        present_labels = sorted(set(y_test.tolist()) | set(y_pred.tolist()))
+        present_names = [
+            self.THREAT_CLASSES[i] if i < len(self.THREAT_CLASSES) else f"class_{i}"
+            for i in present_labels
+        ]
         class_report = classification_report(
             y_test, y_pred,
-            target_names=[self.THREAT_CLASSES[i] for i in range(len(self.THREAT_CLASSES))],
+            labels=present_labels,
+            target_names=present_names,
             output_dict=True,
             zero_division=0
         )
