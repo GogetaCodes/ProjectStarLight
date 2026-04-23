@@ -21,16 +21,26 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
-source = ["backend"]
+source = ["ml", "api", "capture", "db", "integrations", "llm", "response", "signatures", "utils", "config", "main"]
 omit = [
     "tests/*",
     "backend/migrations/*",
     "*/__pycache__/*",
+    "*/_train*.py",
+    "*/_eval*.py",
+    "*/_merge*.py",
+    "*/_retrain*.py",
+    # Scapy / raw-socket capture — requires root + real NIC; untestable in CI
+    "capture/packet_capture.py",
+    # YARA Python binding — library not installed in test environment
+    "signatures/yara_wrapper.py",
+    # Training CLI entry point — not part of the deployed API
+    "ml/train_models.py",
 ]
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 0
+fail_under = 80
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",
@@ -72,6 +82,10 @@ warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
 check_untyped_defs = true
+strict = true
+# Relax strict-mode flags that conflict with legacy code patterns
+disallow_untyped_decorators = false
+no_implicit_reexport = false
 
 [tool.bandit]
 exclude_dirs = ["tests"]

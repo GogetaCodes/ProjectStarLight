@@ -219,6 +219,9 @@ class AnomalyDetectionEngine:
             self.ae_threshold = np.percentile(ae_errors, 95)
             logger.info(f"Autoencoder threshold set to {self.ae_threshold:.6f}")
 
+        # Switch to eval mode — BatchNorm uses running statistics for single-sample inference
+        self.autoencoder.eval()
+
     def predict(self, X: np.ndarray) -> Dict:
         """
         Score flows as normal or anomalous using ensemble.
@@ -264,6 +267,7 @@ class AnomalyDetectionEngine:
             'autoencoder_score': float(ae_probs[0]),
             'is_anomalous': bool(is_anomalous[0]),
             'confidence': float(max(if_probs[0], ae_probs[0])),
+            'method': 'ensemble',
             'timestamp': datetime.now(timezone.utc).isoformat()
         }
 

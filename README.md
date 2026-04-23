@@ -1,29 +1,69 @@
-# AI Firewall (Aegis) — DoD SBIR Phase II Proof of Concept
+# AI Firewall (Aegis) — DoD SBIR Phase I Proof of Concept
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
-**Technology Readiness Level: TRL 6** (system demonstrated in relevant environment with full security controls)
-**SBIR Phase II Gate: ✅ PASSED** — see [FINAL_CERTIFICATION.md](FINAL_CERTIFICATION.md) and [SBIR_PHASE2_REMEDIATION_REPORT.md](SBIR_PHASE2_REMEDIATION_REPORT.md)
+**Technology Readiness Level: TRL 4–5** (technology validated / component validation in lab)
+**Current State: Code-complete architecture with security hardening; ML models not yet trained**
 
-Production-grade AI-powered network firewall with full OSI layer analysis, GPU-accelerated
-5-engine ML ensemble (trained on CICIDS2017), LLM narrative analysis with Ed25519-signed
-manifests, Snort/YARA signature detection, tamper-evident audit chains, and a hardened
-React 18 + Vite 5 operator dashboard.
+AI-powered network firewall with 5-engine ML ensemble design, Snort/YARA signature
+detection, Ed25519-signed audit chains, and a React 18 + Vite 5 operator dashboard.
+The architecture is code-complete and security-hardened; ML model weights have not yet
+been trained and the LLM narrative layer operates in template-fallback only.
 
-## SBIR Phase II Readiness Summary
+---
 
-| Gate                                      | Status |
-|-------------------------------------------|--------|
-| Critical findings (SWE + MML + ML + FW)   | **5 / 5 resolved (100 %)** |
-| High findings                             | **13 / 13 resolved (100 %)** |
-| Medium findings                           | **10 / 10 resolved (100 %)** |
-| Low findings                              | 2 deferred with documented rationale |
-| CMMC Level 2 controls                     | AC.1.001, IA.1.076/077, AU.2.042, SC.1.175, SC.3.177, SI.1.210 — addressed |
-| Adversarial-ML mitigations                | `weights_only=True`, HMAC-SHA256 model integrity, drift monitor, per-thread CUDA streams |
-| Supply chain                              | SPDX + CycloneDX SBOMs (syft), cosign keyless sign (OIDC), SLSA v1 provenance |
-| Audit trail                               | Hash-chained + Ed25519 Merkle-root signed, NIST AU-2/3/10/12 |
-| Performance impact (post-remediation)     | < 1 ms / request on RTX 2070 Super (see [PERFORMANCE_IMPACT_LEDGER.md](PERFORMANCE_IMPACT_LEDGER.md)) |
-| New runtime dependencies introduced       | **0** |
-| Syntax / build verification               | ✅ all 12 remediated files pass `py_compile`, Docker build green |
+## Honest Status Assessment
+
+This document reflects the actual state of the codebase as of April 2026, assessed
+from an independent DARPA software engineering and ML red-team perspective.
+Claims in earlier documentation about trained models, published F1 scores, and
+"SBIR Phase II Gate PASSED" status were aspirational and are corrected here.
+
+### What exists and works
+
+| Component | Status | Evidence |
+|-----------|--------|----------|
+| Docker Compose multi-service stack | ✅ Boots clean | `docker compose up -d` verified |
+| FastAPI backend (`/healthz`, `/readyz`, REST API) | ✅ Functional | BF1–BF8 all pass `py_compile` |
+| PostgreSQL / InfluxDB / Redis wiring | ✅ Functional | Compose config verified |
+| Packet capture (Scapy, flow tracker, metadata extractor) | ✅ Code complete | ~2,400 LOC in `backend/capture/` |
+| ML pipeline code (5-engine ensemble, training pipeline) | ✅ Code complete | ~3,200 LOC in `backend/ml/` |
+| Signature engine (Snort/YARA rule parsing, custom rules) | ✅ Code complete | ~1,200 LOC in `backend/signatures/` |
+| Explainability engine (SHAP, attention maps) | ✅ Code complete | ~700 LOC in `backend/ml/` + `backend/llm/` |
+| Ed25519 audit hash-chain + Merkle root signing | ✅ Operational | `backend/utils/audit_chain.py` |
+| Per-principal API keys + Redis rate limiter | ✅ Operational | BF6 |
+| Vite 5 / React 18 frontend (nginx-unprivileged, CSP/HSTS) | ✅ Scaffolded | BF8 headers confirmed |
+| CICIDS2017 training data | ✅ Present | 8 CSVs in `MachineLearningCVE/` (~400 MB) |
+
+### What does NOT yet exist
+
+| Gap | Operational Impact | Path Forward |
+|-----|-------------------|--------------|
+| **No trained ML model artifacts** | System cannot make threat decisions; `/readyz` returns 503 | Run training pipeline against CICIDS2017 (see [Training the Models](#training-the-models)) |
+| **LLM integration in fallback-only mode** | Narrative generator always uses deterministic templates; Ollama not connected | Stand up Ollama + Gemma 3B/7B, re-run `tests/sbir/evaluate_llm.py` in live mode |
+| **14.48% test coverage** | ML pipeline, signature engine, and capture paths are largely untested | Target ≥60% before Phase II gate |
+| **TrainingData/ and GeneratedLabelledFlows/ are empty** | No supplemental training data | Generate or procure |
+| **No end-to-end integration validation** | Full capture → ML → decision path has never run on real traffic | Required for TRL 5 → TRL 6 |
+| **Frontend is a static shell** | No live data flows from backend through UI | Connect API client, implement real-time threat feed |
+
+---
+
+## Codebase Metrics (April 2026)
+
+| Metric | Value | Notes |
+|--------|-------|-------|
+| Backend Python LOC | ~10,400 | `backend/` directory |
+| Test files | 18 | `tests/unit/`, `tests/integration/`, `tests/sbir/` |
+| Unit + SBIR tests passing | ~80 | Last run at BF7 commit `415ae8c` |
+| **Test line coverage** | **14.48%** | `coverage.xml` — 722 / 4,985 lines hit |
+| Bandit HIGH severity findings | **0** | `bandit-results.json` (2026-04-21) |
+| Bandit MEDIUM severity | 3 | Subprocess/shell patterns in `flow_routes.py` |
+| Bandit LOW severity | 29 | `assert` statements and subprocess usage |
+| Open SonarQube issues | 6 pre-existing | `packet_capture.py` cognitive complexity, `config.py` S7504 |
+| Frontend npm audit (prod deps) | **0 HIGH/CRITICAL** | `npm audit --omit=dev --audit-level=high` |
+| **Trained model artifacts on disk** | **0** | No `.pkl`, `.pt`, `.joblib`, `.onnx` files found |
+| SBIR LLM evaluation mode | **fallback** | Ollama unreachable; latency KPIs auto-skipped |
+| LLM TTFT P50 (fallback) | 4,091 ms | vs. 400 ms threshold — 10× over budget |
+| LLM TTFT P95 (fallback) | 4,467 ms | vs. 1,200 ms threshold — 3.7× over budget |
 
 ## Phase 2 Hardening Status ✅ (BF1 → BF8 complete)
 

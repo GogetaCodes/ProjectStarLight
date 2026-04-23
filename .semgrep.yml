@@ -1,0 +1,4 @@
+rules: []
+# AEGIS Firewall — Semgrep configuration
+# Rules are sourced from the registry at scan time via --config flags.
+# Run with: semgrep --config p/owasp-top-ten --config p/security-audit --config p/python --config p/secrets --sarif --output semgrep-results.sarif backend/ frontend/src/
