@@ -1,21 +1,28 @@
 """
-Train ML models from the CICIDS2017 CSV collection.
+Train ML models from CICIDS2017 and/or UNSW-NB15 datasets.
 
-Merges all ``*.pcap_ISCX.csv`` files from ``--data-dir`` (or the
-``CICIDS2017_DIR`` env var) into a single training frame, fits the
-anomaly detector + threat classifier + payload analyzer placeholders,
-and writes artifacts to the shared model cache so the backend can
-hot-load them on the next restart.
+Supported --dataset modes:
+  * ``cicids2017`` — merges all ``*.pcap_ISCX.csv`` under ``--data-dir``
+    (or ``$CICIDS2017_DIR``) and trains the end-to-end pipeline.
+  * ``unsw-nb15``  — loads ``UNSW_NB15_training-set.csv`` and (if present)
+    ``UNSW_NB15_testing-set.csv`` from ``--data-dir`` (or ``$UNSW_NB15_DIR``).
+  * ``combined``   — trains on CICIDS2017, then fine-tunes/continues on
+    UNSW-NB15 using the same output directory (XGBoost artifact is
+    overwritten with the UNSW-trained model; the CIC anomaly detector
+    remains as the unsupervised baseline).
 
-Run (inside the backend container so paths + CUDA line up with runtime):
+Run (inside the backend container, GPU override active):
     docker exec -it aegis-backend python -m ml.train_models \
-        --data-dir /data/cicids2017 \
+        --dataset unsw-nb15 \
+        --data-dir /data/unsw-nb15 \
         --output-dir /var/lib/aegis/models
 
-Or on the host:
+Or on the host (G:\\ drive layout):
     python -m backend.ml.train_models \
-        --data-dir "C:\\Users\\you\\Downloads\\MachineLearningCVE" \
-        --output-dir backend/ml/models
+        --dataset combined \
+        --cic-dir  "G:/aegis-data/datasets/cicids2017" \
+        --unsw-dir "G:/aegis-data/datasets/unsw-nb15" \
+        --output-dir "G:/aegis-data/models"
 """
 from __future__ import annotations
 
@@ -25,7 +32,7 @@ import logging
 import os
 import sys
 import time
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 import pandas as pd
@@ -76,54 +83,117 @@ def _merge_csvs(csv_paths: List[str], merged_out: str, max_rows: int | None) -> 
     return merged_out
 
 
+def _resolve_unsw_paths(data_dir: str) -> tuple[str, Optional[str]]:
+    train = os.path.join(data_dir, "UNSW_NB15_training-set.csv")
+    test = os.path.join(data_dir, "UNSW_NB15_testing-set.csv")
+    if not os.path.isfile(train):
+        # fall back to any CSV with "training" in the name
+        hits = sorted(glob.glob(os.path.join(data_dir, "*training*.csv")))
+        if not hits:
+            raise FileNotFoundError(
+                f"UNSW-NB15 training CSV not found under {data_dir}"
+            )
+        train = hits[0]
+    if not os.path.isfile(test):
+        hits = sorted(glob.glob(os.path.join(data_dir, "*testing*.csv")))
+        test = hits[0] if hits else None
+    return train, test
+
+
+def _train_cicids(pipeline: ModelTrainingPipeline, data_dir: str,
+                  output_dir: str, max_rows: Optional[int]) -> List[str]:
+    csv_paths = _find_csvs(data_dir)
+    if not csv_paths:
+        raise FileNotFoundError(f"No CICIDS2017 CSVs found in {data_dir}")
+    merged_csv = os.path.join(output_dir, "_cicids2017_merged.csv")
+    _merge_csvs(csv_paths, merged_csv, max_rows)
+    pipeline.train_all_models(merged_csv)
+    return [os.path.basename(p) for p in csv_paths]
+
+
+def _train_unsw(pipeline: ModelTrainingPipeline, data_dir: str) -> List[str]:
+    train_csv, test_csv = _resolve_unsw_paths(data_dir)
+    pipeline.train_all_unsw_nb15(train_csv, test_csv)
+    src = [os.path.basename(train_csv)]
+    if test_csv:
+        src.append(os.path.basename(test_csv))
+    return src
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--dataset",
+        choices=("cicids2017", "unsw-nb15", "combined"),
+        default=os.environ.get("TRAIN_DATASET", "cicids2017"),
+        help="Which dataset to train on (default: cicids2017).",
+    )
+    parser.add_argument(
         "--data-dir",
-        default=os.environ.get("CICIDS2017_DIR", "datasets/cicids2017"),
-        help="Directory containing CICIDS2017 *.pcap_ISCX.csv files",
+        default=None,
+        help="Data directory (single-dataset modes). Overrides per-dataset env vars.",
+    )
+    parser.add_argument(
+        "--cic-dir",
+        default=os.environ.get("CICIDS2017_DIR", "/data/cicids2017"),
+        help="CICIDS2017 directory (used by cicids2017 and combined modes).",
+    )
+    parser.add_argument(
+        "--unsw-dir",
+        default=os.environ.get("UNSW_NB15_DIR", "/data/unsw-nb15"),
+        help="UNSW-NB15 directory (used by unsw-nb15 and combined modes).",
     )
     parser.add_argument(
         "--output-dir",
-        default=os.environ.get("MODEL_CACHE_DIR", "backend/ml/models"),
-        help="Where to write trained model artifacts",
+        default=os.environ.get("MODEL_CACHE_DIR", "/var/lib/aegis/models"),
+        help="Where to write trained model artifacts.",
     )
     parser.add_argument(
         "--max-rows",
         type=int,
-        default=int(os.environ.get("TRAIN_MAX_ROWS", "300000")),
-        help="Cap training rows (0 = no cap). Default 300k for fast dev training.",
+        default=int(os.environ.get("TRAIN_MAX_ROWS", "0")),
+        help="Row cap for CICIDS2017 merge (0 = full dataset).",
     )
     args = parser.parse_args()
 
-    if not os.path.isdir(args.data_dir):
-        log.error("data-dir not found: %s", args.data_dir)
-        return 2
-
-    csv_paths = _find_csvs(args.data_dir)
-    if not csv_paths:
-        log.error("No CSVs found in %s", args.data_dir)
-        return 2
-
     os.makedirs(args.output_dir, exist_ok=True)
-    merged_csv = os.path.join(args.output_dir, "_cicids2017_merged.csv")
     cap = args.max_rows if args.max_rows and args.max_rows > 0 else None
-    _merge_csvs(csv_paths, merged_csv, cap)
 
-    log.info("Training against %s -> %s", merged_csv, args.output_dir)
-    start = time.time()
+    # Resolve per-dataset paths (honour --data-dir for single-dataset modes)
+    cic_dir = args.data_dir if (args.dataset == "cicids2017" and args.data_dir) else args.cic_dir
+    unsw_dir = args.data_dir if (args.dataset == "unsw-nb15" and args.data_dir) else args.unsw_dir
+
     pipeline = ModelTrainingPipeline(
-        dataset_dir=args.data_dir, output_dir=args.output_dir
+        dataset_dir=(cic_dir if args.dataset != "unsw-nb15" else unsw_dir),
+        output_dir=args.output_dir,
     )
-    pipeline.train_all_models(merged_csv)
+
+    start = time.time()
+    sources: List[str] = []
+    if args.dataset == "cicids2017":
+        if not os.path.isdir(cic_dir):
+            log.error("CICIDS2017 dir not found: %s", cic_dir); return 2
+        sources = _train_cicids(pipeline, cic_dir, args.output_dir, cap)
+    elif args.dataset == "unsw-nb15":
+        if not os.path.isdir(unsw_dir):
+            log.error("UNSW-NB15 dir not found: %s", unsw_dir); return 2
+        sources = _train_unsw(pipeline, unsw_dir)
+    else:  # combined
+        if not os.path.isdir(cic_dir) or not os.path.isdir(unsw_dir):
+            log.error("Combined mode needs both --cic-dir and --unsw-dir present"); return 2
+        log.info("=== Stage 1/2: CICIDS2017 ===")
+        sources += _train_cicids(pipeline, cic_dir, args.output_dir, cap)
+        log.info("=== Stage 2/2: UNSW-NB15 (overwrites classifier) ===")
+        sources += _train_unsw(pipeline, unsw_dir)
+
     elapsed = time.time() - start
     log.info("Training complete in %.1fs", elapsed)
 
-    # Write a manifest so the UI can surface training date / row count.
     manifest = {
         "trained_at_utc": pd.Timestamp.utcnow().isoformat(),
         "duration_seconds": round(elapsed, 1),
-        "source_csvs": [os.path.basename(p) for p in csv_paths],
+        "dataset": args.dataset,
+        "source_csvs": sources,
         "rows_used": cap,
         "artifacts": sorted(
             f for f in os.listdir(args.output_dir) if not f.startswith("_")

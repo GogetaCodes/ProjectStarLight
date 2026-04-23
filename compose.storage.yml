@@ -1,0 +1,58 @@
+---
+# AEGIS AI Firewall — G: drive persistent-storage override.
+# Usage (from G:\AI Firewall):
+#   docker compose -f docker-compose.yml -f compose.storage.yml -f compose.gpu.yml up -d --wait
+#
+# Replaces the default named volumes with explicit bind mounts under
+# G:\aegis-data so Postgres, Redis, InfluxDB, trained model artifacts,
+# audit logs, and training datasets live on the 2.1 TB G: drive
+# instead of Docker Desktop's WSL2 VHDX on C:.
+
+volumes:
+  postgres_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: G:/aegis-data/postgres
+  redis_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: G:/aegis-data/redis
+  influxdb_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: G:/aegis-data/influxdb/data
+  influxdb_config:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: G:/aegis-data/influxdb/config
+  model_cache:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: G:/aegis-data/models
+  audit_logs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: G:/aegis-data/audit
+
+services:
+  backend:
+    volumes:
+      # Mount the datasets read-only into the backend so `python -m
+      # ml.train_models` can reach CICIDS2017 + UNSW-NB15 without copying.
+      - G:/aegis-data/datasets:/data:ro
+    environment:
+      CICIDS2017_DIR: /data/cicids2017
+      UNSW_NB15_DIR: /data/unsw-nb15
+      MODEL_CACHE_DIR: /var/lib/aegis/models

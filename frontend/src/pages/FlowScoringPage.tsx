@@ -2,11 +2,13 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   Search, RefreshCw, CheckCircle, AlertTriangle,
   Shield, Activity, Cpu, Globe, Info, BookOpen, X,
-  ChevronLeft, ChevronRight as ChevronRightIcon,
+  ChevronLeft, ChevronRight as ChevronRightIcon, Sparkles,
 } from 'lucide-react';
 import {
   fetchFlows, scoreFlowDirect, submitTrainingData, fetchTrainingDataStats,
+  classifySuggest,
   FlowAnalysis, FlowScoreRequest, FlowScoreDetailedResponse, TrainingDataStats,
+  ClassifySuggestResponse,
 } from '../api/client';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -106,12 +108,19 @@ const FlowScoringPage: React.FC = () => {
   });
   const [label, setLabel] = useState('BENIGN');
   const [confidence, setConfidence] = useState(1.0);
+  // Plain-terms trust tier (1-5). Mapped to backend `operator_weight`.
+  const [operatorWeight, setOperatorWeight] = useState<number>(3);
   const [notes, setNotes] = useState('');
 
   // Score result
   const [scoring, setScoring] = useState(false);
   const [scoreResult, setScoreResult] = useState<FlowScoreDetailedResponse | null>(null);
   const [scoreError, setScoreError] = useState('');
+
+  // LLM suggestion
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestion, setSuggestion] = useState<ClassifySuggestResponse | null>(null);
+  const [suggestError, setSuggestError] = useState('');
 
   // Training submission
   const [submitting, setSubmitting] = useState(false);
@@ -136,6 +145,21 @@ const FlowScoringPage: React.FC = () => {
   }, [page]);
 
   useEffect(() => { loadFlows(); }, [loadFlows]);
+
+  // Auto-refresh the flow list so ML/DL verdicts arriving from the
+  // real-time scoring pipeline show up in the UI without a manual click.
+  // Pauses while a flow is being scored or a training submission is in
+  // flight to avoid yanking the user's selection out from under them.
+  useEffect(() => {
+    if (scoring || submitting || suggesting) return;
+    const id = window.setInterval(() => {
+      loadFlows();
+      fetchTrainingDataStats()
+        .then((r) => setTrainingStats(r.data))
+        .catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [loadFlows, scoring, submitting, suggesting]);
 
   useEffect(() => {
     fetchTrainingDataStats()
@@ -191,6 +215,7 @@ const FlowScoringPage: React.FC = () => {
         flow: form,
         operator_label: label,
         confidence,
+        operator_weight: operatorWeight,
         notes: notes || undefined,
         score_result: scoreResult
           ? (scoreResult as unknown as Record<string, unknown>)
@@ -201,6 +226,25 @@ const FlowScoringPage: React.FC = () => {
       setSubmitResult(`Error: ${e?.response?.data?.detail || 'Submission failed'}`);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // ── Ask the LLM assistant for a suggested label + rule ────────────────────
+  const handleSuggest = async () => {
+    setSuggesting(true);
+    setSuggestError('');
+    setSuggestion(null);
+    try {
+      const r = await classifySuggest(form);
+      setSuggestion(r.data);
+      // Pre-fill the label so the operator can accept with one click.
+      if (r.data.suggested_label) {
+        setLabel(r.data.suggested_label);
+      }
+    } catch (e: any) {
+      setSuggestError(e?.response?.data?.detail || 'Suggestion failed');
+    } finally {
+      setSuggesting(false);
     }
   };
 
@@ -507,6 +551,91 @@ const FlowScoringPage: React.FC = () => {
                   BENIGN flows expand the known-good baseline.
                 </p>
 
+                {/* LLM assistant: one-click suggestion */}
+                <div className="space-y-2 p-3 rounded-lg bg-purple-500/5 border border-purple-500/20">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" /> AI Assistant
+                    </span>
+                    <button
+                      onClick={handleSuggest}
+                      disabled={suggesting || !form.src_ip}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:text-slate-500 text-white transition-colors"
+                    >
+                      {suggesting ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      {suggesting ? 'Thinking…' : 'Suggest label & rule'}
+                    </button>
+                  </div>
+                  {suggestError && (
+                    <div className="flex items-center gap-2 p-2 rounded text-xs bg-red-500/10 border border-red-500/20 text-red-400">
+                      <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" /> {suggestError}
+                    </div>
+                  )}
+                  {suggestion && (
+                    <div className="space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-slate-500">Suggested:</span>
+                        <span
+                          className={`px-2 py-0.5 rounded border ${
+                            CLASS_COLORS[suggestion.suggested_label] || 'bg-purple-500/20 text-purple-300 border-purple-500/40'
+                          }`}
+                        >
+                          {suggestion.suggested_label}
+                        </span>
+                        <span className="text-slate-500">action:</span>
+                        <span
+                          className={`px-2 py-0.5 rounded border ${
+                            ACTION_COLORS[suggestion.suggested_action] || 'text-slate-400 bg-slate-700 border-slate-600'
+                          }`}
+                        >
+                          {suggestion.suggested_action}
+                        </span>
+                        <span className="text-slate-500 ml-auto">
+                          conf {(suggestion.confidence * 100).toFixed(0)}%
+                        </span>
+                      </div>
+                      <p className="text-slate-300 leading-relaxed">{suggestion.explanation}</p>
+                      {suggestion.alternative_labels.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {suggestion.alternative_labels.map((alt) => (
+                            <button
+                              key={alt.class}
+                              onClick={() => setLabel(alt.class)}
+                              className="px-2 py-0.5 text-[10px] rounded bg-slate-800 hover:bg-slate-700 text-slate-400 border border-slate-700 transition-colors"
+                              title={`Use ${alt.class}`}
+                            >
+                              {alt.class} · {(alt.probability * 100).toFixed(0)}%
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {suggestion.suggested_rule && (
+                        <details className="text-[11px]">
+                          <summary className="cursor-pointer text-slate-400 hover:text-slate-200">
+                            Draft firewall rule
+                          </summary>
+                          <div className="mt-2 space-y-2">
+                            <p className="text-slate-300">{suggestion.suggested_rule.summary}</p>
+                            <pre className="p-2 rounded bg-slate-950 border border-slate-800 text-slate-300 overflow-x-auto">
+{suggestion.suggested_rule.iptables}
+                            </pre>
+                            <pre className="p-2 rounded bg-slate-950 border border-slate-800 text-slate-300 overflow-x-auto">
+{suggestion.suggested_rule.suricata}
+                            </pre>
+                          </div>
+                        </details>
+                      )}
+                      <p className="text-[10px] text-slate-600">
+                        Source: {suggestion.backend} · {suggestion.latency_ms.toFixed(0)} ms
+                      </p>
+                    </div>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-slate-500 mb-1">Classification Label</label>
@@ -534,6 +663,47 @@ const FlowScoringPage: React.FC = () => {
                       className="w-full mt-2.5 accent-cyan-400"
                     />
                   </div>
+                </div>
+
+                {/* Plain-terms trust tier — drives `operator_weight` sent to
+                    the backend, which multiplies the balanced class weight
+                    at training time. Each tier explains what it means in
+                    plain language so operators don't need to reason about
+                    gradient boosting. */}
+                <div>
+                  <label className="block text-xs text-slate-500 mb-2">
+                    How sure are you? (Weights this flow during model training)
+                  </label>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[
+                      { tier: 1, label: 'Unsure', desc: 'Best guess — model keeps default weight.', mul: '1×' },
+                      { tier: 2, label: 'Probably', desc: 'Leans this way — modest boost.', mul: '2.5×' },
+                      { tier: 3, label: 'Confident', desc: 'Reasonable analyst review.', mul: '5×' },
+                      { tier: 4, label: 'Very sure', desc: 'Cross-checked against context.', mul: '7.5×' },
+                      { tier: 5, label: 'Definitely', desc: 'Ground truth — "known good" or "known bad".', mul: '10×' },
+                    ].map((t) => (
+                      <button
+                        key={t.tier}
+                        onClick={() => setOperatorWeight(t.tier)}
+                        title={`${t.desc}  (training weight ${t.mul})`}
+                        className={`px-2 py-2 rounded-lg text-[10px] font-medium transition-colors border ${
+                          operatorWeight === t.tier
+                            ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60'
+                            : 'bg-slate-800 text-slate-400 border-slate-700 hover:border-slate-600 hover:text-slate-300'
+                        }`}
+                      >
+                        <div>{t.label}</div>
+                        <div className="text-[9px] opacity-70 mt-0.5">{t.mul}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-slate-600 mt-2 leading-relaxed">
+                    {operatorWeight === 1 && 'Unsure — the flow is recorded but training weights it no more than an auto-generated sample.'}
+                    {operatorWeight === 2 && 'Probably — gives the label a small lift so the model notices it, without overriding the dataset.'}
+                    {operatorWeight === 3 && 'Confident — a typical analyst review. The model treats it as a solid labeled sample.'}
+                    {operatorWeight === 4 && 'Very sure — strong emphasis. Useful when you have external validation (PCAP, ticket, log).'}
+                    {operatorWeight === 5 && 'Definitely — "known good" or "known bad". The model will strongly prefer learning this pattern.'}
+                  </p>
                 </div>
 
                 <div>

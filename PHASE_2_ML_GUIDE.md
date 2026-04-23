@@ -1,8 +1,16 @@
 # Phase 2: Machine Learning & Threat Detection Architecture
 
+> **Status (April 2026):** Architecture is implemented in code. No trained
+> weights exist on disk yet. The phrases "real, functional ML models" and
+> "trained on authentic cybersecurity datasets" below refer to the design
+> intent and available CICIDS2017 dataset \u2014 not to artifacts that have
+> been produced. See README.md for training instructions.
+
 ## Overview
 
-Phase 2 implements four core threat detection engines with real, functional ML models trained on authentic cybersecurity datasets. All models are GPU-accelerated and produce explainable decisions.
+Phase 2 implements five core threat detection engines with GPU-accelerated
+inference wiring. All engines are code-complete; model weights will be
+produced by running the training pipeline against CICIDS2017.
 
 ---
 

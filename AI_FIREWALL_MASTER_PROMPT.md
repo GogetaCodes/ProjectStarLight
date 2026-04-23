@@ -1,7 +1,13 @@
 # AI FIREWALL — MASTER BUILD PROMPT
 ## DoD Technology Program — Proof of Concept
 ### UNCLASSIFIED // FOR OFFICIAL USE ONLY
-**Version 2.0 — Corrected & Reconciled | Kiroba Systems | SBIR Phase II**
+**Version 2.0 — Corrected & Reconciled | Kiroba Systems | SBIR Phase I (hardening) → Phase II (training + validation)**
+
+> **Status banner (April 2026):** This document is the *design specification* for
+> the AI Firewall build. It describes the target architecture and engineering
+> requirements. For the actual current state of the codebase, see [README.md](README.md).
+> Briefly: code is complete and hardened; ML models are not yet trained; LLM
+> integration is fallback-only; TRL is 4–5, not 6.
 
 ---
 

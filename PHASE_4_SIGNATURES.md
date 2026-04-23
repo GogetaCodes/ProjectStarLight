@@ -1,9 +1,9 @@
 # Phase 4: Signature & Rule Detection Engine (YARA + Snort/Suricata)
 
-**Status:** Complete ✅  
-**Date:** 2026-04-16  
-**Components:** 6 files created, 5 files modified  
-**Total Code:** ~1,200 new lines, ~120 modified lines
+**Status:** Code complete — rule parsing, YARA wrapper, and custom rule evaluator are implemented.
+**Operational state:** No Snort rules or YARA files loaded at startup. Engine will score 0 until rules are loaded via the API or database.
+**Date:** 2026-04-16
+**Components:** 6 files created, 5 files modified
 
 ---
 

@@ -409,8 +409,29 @@ class TrainingDataSubmission(BaseModel):
     flow: TrainingFlowRequest
     operator_label: str = Field(..., description="Human-verified classification label", max_length=100)
     confidence: float = Field(1.0, ge=0.0, le=1.0, description="Operator confidence 0-1")
+    # Plain-language trust tier selected by the operator on the Flow
+    # Scoring page (1 = "Unsure", 5 = "Definitely"). This is translated
+    # to a numeric per-sample weight multiplier inside the training
+    # pipeline so human-verified rows dominate the balanced class
+    # weights. See `ml.training_pipeline._merge_operator_labeled_rows`.
+    operator_weight: int = Field(
+        3,
+        ge=1,
+        le=5,
+        description="Trust tier: 1=Unsure, 2=Probably, 3=Confident, 4=Very sure, 5=Definitely",
+    )
     notes: Optional[str] = Field(None, max_length=2000)
     score_result: Optional[Dict] = Field(None, description="ML score if already computed")
+    feature_vector: Optional[List[float]] = Field(
+        None,
+        description=(
+            "Optional numeric feature vector from the model manager — "
+            "required if the operator wants the row merged into the "
+            "next training run. Length must match the current training "
+            "feature dimensionality."
+        ),
+        max_length=512,
+    )
 
 
 class TrainingDataResponse(BaseModel):
@@ -450,6 +471,7 @@ async def submit_training_data(
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "operator_label": submission.operator_label.upper(),
         "confidence": submission.confidence,
+        "operator_weight": submission.operator_weight,
         "notes": submission.notes,
         "flow": {
             "src_ip": submission.flow.src_ip,
@@ -463,6 +485,7 @@ async def submit_training_data(
             "tcp_flags": submission.flow.tcp_flags,
         },
         "score_result": submission.score_result,
+        "feature_vector": submission.feature_vector,
     }
 
     labeled_path = _training_data_path()
@@ -521,3 +544,200 @@ async def get_training_data_stats(api_key: str = Depends(get_api_key)) -> Dict:
         "label_distribution": label_dist,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# ── LLM-assisted Classification Suggestion ──────────────────────────────────
+
+class ClassifySuggestResponse(BaseModel):
+    """Unified suggestion returned to the Flow Scoring page."""
+
+    flow_key: str
+    suggested_label: str
+    alternative_labels: List[Dict]
+    suggested_action: str
+    suggested_rule: Dict
+    explanation: str
+    severity: str
+    confidence: float
+    mitre_techniques: List[str]
+    ml_scores: Dict
+    backend: str
+    latency_ms: float
+    timestamp: str
+
+
+def _build_rule_hint(flow: FlowAnalysisRequest, label: str, action: str) -> Dict:
+    """Generate a plain, copy-pasteable firewall rule draft."""
+    proto = (flow.protocol or "TCP").upper()
+    action_verb = {
+        "BLOCK": "deny",
+        "ALERT": "alert",
+        "MONITOR": "log",
+        "ALLOW": "permit",
+    }.get(action, "alert")
+    iptables = (
+        f"iptables -A FORWARD -p {proto.lower()} "
+        f"-s {flow.src_ip} -d {flow.dst_ip} --dport {flow.dst_port} "
+        f"-j {'DROP' if action == 'BLOCK' else 'LOG'}"
+    )
+    suricata_action = {
+        "BLOCK": "drop",
+        "ALERT": "alert",
+        "MONITOR": "alert",
+        "ALLOW": "pass",
+    }.get(action, "alert")
+    suricata = (
+        f'{suricata_action} {proto.lower()} {flow.src_ip} any -> '
+        f'{flow.dst_ip} {flow.dst_port} '
+        f'(msg:"AEGIS {label} suggestion"; sid:1000000; rev:1;)'
+    )
+    return {
+        "action": action_verb,
+        "protocol": proto,
+        "src_ip": flow.src_ip,
+        "dst_ip": flow.dst_ip,
+        "dst_port": flow.dst_port,
+        "iptables": iptables,
+        "suricata": suricata,
+        "summary": (
+            f"{action_verb.title()} {proto} flows from {flow.src_ip} to "
+            f"{flow.dst_ip}:{flow.dst_port} (suggested class: {label})."
+        ),
+    }
+
+
+@router.post("/classify-suggest", response_model=ClassifySuggestResponse)
+async def classify_suggest(
+    request: FlowAnalysisRequest,
+    api_key: str = Depends(get_api_key),
+) -> ClassifySuggestResponse:
+    """Run the ML ensemble + LLM assistant to propose a classification and rule.
+
+    Combines:
+
+    * ``model_manager.score_flow`` — real-time ML ensemble verdict.
+    * ``ExplainabilityEngine.explain_flow_threat`` — top contributing
+      features and MITRE mapping (best-effort; missing pieces fall
+      back to the classifier output).
+    * ``NarrativeGenerator`` — plain-language explanation and sanitized
+      severity / action echo, with deterministic template fallback when
+      the local LLM is offline.
+
+    The response is safe to surface directly in the Flow Scoring UI: the
+    suggested label, severity, and action all come from enumerated
+    allow-lists, and the rule draft only echoes numeric / IP fields
+    the caller already submitted.
+    """
+    from datetime import datetime as _dt
+    import time as _time
+    from llm.context_builder import build_threat_context
+    from api import llm_routes as _llm_routes
+
+    manager = get_model_manager()
+    start = _time.perf_counter()
+
+    flow_dict = {
+        "src_ip": request.src_ip,
+        "dst_ip": request.dst_ip,
+        "src_port": request.src_port,
+        "dst_port": request.dst_port,
+        "protocol": request.protocol,
+        "duration": request.duration,
+        "packets": request.packets,
+        "bytes": request.total_bytes,
+        "payload_forward": request.payload_forward,
+        "payload_reverse": request.payload_reverse,
+        "tcp_flags": request.tcp_flags,
+        "timestamp": _dt.now(timezone.utc).timestamp(),
+    }
+
+    try:
+        score = manager.score_flow(flow_dict)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("classify-suggest scoring failed: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Flow scoring failed",
+        )
+
+    classifier = (score.get("scores") or {}).get("classification") or {}
+    predicted = classifier.get("predicted_class") or "BENIGN"
+    confidence = float(classifier.get("confidence") or 0.0)
+    top_3 = classifier.get("top_3") or classifier.get("top_3_classes") or []
+    suggested_action = score.get("recommended_action") or "MONITOR"
+
+    # Try to enrich with the explainability engine so the LLM has SHAP
+    # features to reason over. This is best-effort; on failure we still
+    # return a valid suggestion built from the classifier output alone.
+    explain_payload: Dict = {
+        "ensemble_threat_score": score.get("ensemble_threat_score", 0.0),
+        "recommended_action": suggested_action,
+        "explainability": {"classifier": classifier},
+        "mitre_techniques": [],
+    }
+    try:
+        engine = getattr(manager, "explainability_engine", None)
+        if engine is not None:
+            features = manager.extract_flow_features(flow_dict)
+            explain_payload = engine.explain_flow_threat(
+                features, score, flow_key=score.get("flow_key"),
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("classify-suggest explainability fallback: %s", exc)
+
+    # Narrative via the shared LLM singleton (Ollama with template fallback).
+    summary = ""
+    severity = "INFO" if predicted == "BENIGN" else "MEDIUM"
+    mitre: List[str] = []
+    backend_name = "template"
+    llm_latency = 0.0
+    try:
+        gen = _llm_routes._get_generator()
+        ctx = build_threat_context(score.get("flow_key", "unknown"), explain_payload)
+        narrative = gen.generate(ctx)
+        summary = narrative.summary
+        severity = narrative.severity
+        mitre = list(narrative.mitre_techniques)
+        backend_name = gen.last_backend or "template"
+        llm_latency = gen.last_latency_ms or 0.0
+        # LLM is allowed to echo the action, but we keep the ML-derived one
+        # as authoritative — only override when it's a valid enum value and
+        # the LLM is MORE cautious (e.g. upgrades MONITOR → ALERT).
+        order = {"ALLOW": 0, "MONITOR": 1, "ALERT": 2, "BLOCK": 3}
+        if narrative.recommended_action in order and order[narrative.recommended_action] > order.get(suggested_action, 1):
+            suggested_action = narrative.recommended_action
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("classify-suggest LLM fallback: %s", exc)
+        summary = (
+            f"ML ensemble predicted {predicted} with {confidence:.0%} confidence "
+            f"and a threat score of {score.get('ensemble_threat_score', 0.0):.2f}. "
+            f"Recommended action: {suggested_action}."
+        )
+
+    rule = _build_rule_hint(request, predicted, suggested_action)
+
+    return ClassifySuggestResponse(
+        flow_key=score.get("flow_key", ""),
+        suggested_label=predicted,
+        alternative_labels=[
+            {"class": t.get("class"), "probability": float(t.get("probability", 0.0))}
+            for t in top_3
+            if isinstance(t, dict)
+        ],
+        suggested_action=suggested_action,
+        suggested_rule=rule,
+        explanation=summary,
+        severity=severity,
+        confidence=confidence,
+        mitre_techniques=mitre,
+        ml_scores={
+            "ensemble_threat_score": score.get("ensemble_threat_score", 0.0),
+            "anomaly": (score.get("scores") or {}).get("anomaly"),
+            "classification": classifier,
+            "payload": (score.get("scores") or {}).get("payload"),
+            "behavioral": (score.get("scores") or {}).get("behavioral"),
+        },
+        backend=backend_name,
+        latency_ms=(_time.perf_counter() - start) * 1000.0 + llm_latency,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+    )

@@ -1,10 +1,7 @@
 # AI Firewall (Aegis) — Build & Deployment Guide
 
-**SBIR Phase II Status: ✅ READY** — TRL 6, all Critical / High / Medium findings closed.
-See [FINAL_CERTIFICATION.md](FINAL_CERTIFICATION.md) and
-[SBIR_PHASE2_REMEDIATION_REPORT.md](SBIR_PHASE2_REMEDIATION_REPORT.md) for the
-formal certification package; [README.md](README.md) has the high-level architecture
-and gate scoreboard.
+**Current Status:** Code-complete, security-hardened. ML models not trained. LLM integration in fallback mode.
+**TRL:** 4–5. See [README.md](README.md) for the honest state assessment and the training steps required before the system can make threat decisions.
 
 ## Phase 2 Hardening Addendum (BF1 → BF8)
 

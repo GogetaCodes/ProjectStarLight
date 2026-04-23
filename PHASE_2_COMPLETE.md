@@ -1,8 +1,15 @@
-# Phase 2: Machine Learning Implementation - Complete
+# Phase 2: Machine Learning Implementation — Code Complete
+
+> **Status correction (April 2026):** Phase 2 ML code is implemented and hardened.
+> No trained model artifacts exist. The system cannot perform threat detection
+> until the training pipeline is executed. See README.md for training instructions.
 
 ## Summary
 
-**Phase 2 is feature-complete and ready for deployment.** All four threat detection ML engines are implemented, tested, and documented with GPU acceleration support.
+**Phase 2 ML code is implemented and security-hardened.** All five detection engine
+modules are written, the training pipeline is wired to CICIDS2017, and the
+API routes are in place. Model artifacts have not been generated. The system
+will return 503 on `/readyz` and will not score flows until training completes.
 
 ---
 

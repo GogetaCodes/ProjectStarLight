@@ -94,6 +94,21 @@ LABEL_TO_CLASS_ID: Dict[str, int] = {
     "Web Attack - Sql Injection": 8,
     "Web Attack \u0096 Sql Injection": 8,
     "Web Attack \ufffd Sql Injection": 8,
+    # ------------------------------------------------------------------
+    # UNSW-NB15 attack_cat -> canonical class id
+    # (https://research.unsw.edu.au/projects/unsw-nb15-dataset)
+    # ------------------------------------------------------------------
+    "Normal": 0,
+    "Reconnaissance": 1,
+    "Analysis": 1,            # vuln/port scanning pre-attack
+    "DoS": 2,
+    "Exploits": 3,
+    "Shellcode": 3,
+    "Generic": 3,             # generic cipher / protocol exploits
+    "Fuzzers": 3,             # protocol fuzzing -> exploitation attempts
+    "Worms": 3,               # self-propagating exploitation
+    "Backdoor": 5,            # installed C2 channel
+    "Backdoors": 5,           # capitalisation variant seen in some splits
 }
 
 

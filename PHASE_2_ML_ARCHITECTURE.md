@@ -2,17 +2,23 @@
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
 
-Detailed technical specification for machine learning models, threat detection engines, training pipelines, and threat intelligence integration for Phase 2 implementation.
+> **Status (April 2026):** Architecture is implemented in code. No trained model
+> weights exist on disk. Per-class accuracy figures anywhere in this document
+> are design targets, not measured results. Real numbers will be committed to
+> `docs/ml/training_results.md` after the training run completes.
+
+Detailed technical specification for the ML threat detection engines, training
+pipeline, and threat intelligence integration.
 
 ---
 
 ## Executive Summary
 
-Phase 2 builds four complementary ML threat detection engines:
+Phase 2 implements five complementary threat detection engines:
 
-1. **Anomaly Detection** (Isolation Forest + Autoencoder) — Detects statistical deviations from baseline
-2. **Supervised Classification** (XGBoost) — Labels threats using trained attack categories
-3. **Payload Analysis** (CNN + LSTM) — Detects malicious/obfuscated packet content
+1. **Anomaly Detection** (Isolation Forest + Autoencoder) — Statistical deviation from baseline
+2. **Supervised Classification** (XGBoost) — 10-class threat labelling trained on CICIDS2017
+3. **Payload Analysis** (CNN + BiLSTM + Attention) — Byte-level malicious pattern detection
 4. **Behavioral Analysis** (GNN) — Identifies lateral movement, command & control, data exfiltration patterns
 
 All models run on GPU with automatic CPU fallback. Operator explainability is built-in via SHAP values, attention maps, and feature importance.
