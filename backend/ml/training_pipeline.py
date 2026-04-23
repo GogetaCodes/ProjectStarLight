@@ -5,11 +5,13 @@ Supports CICIDS2017, UNSW-NB15, and local custom datasets.
 """
 import logging
 import os
+import json
 import numpy as np
 import pandas as pd
-from typing import Tuple, Optional, Dict
+from typing import Tuple, Optional, Dict, List
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+from sklearn.utils.class_weight import compute_sample_weight
 import joblib
 import torch
 
@@ -19,6 +21,62 @@ from .payload_analyzer import PayloadAnalysisEngine
 from config import gpu_manager
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Operator-labeled flow loader
+# ---------------------------------------------------------------------------
+# Operator submissions are persisted as JSONL at
+# ``$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl`` by
+# backend/api/ml_routes.py. During training, any matching records are
+# concatenated into the supervised dataset with an additional ``operator_weight``
+# multiplier applied to the balanced class weight — flows the operator has
+# explicitly verified are treated as higher-trust ground truth ("known good"
+# for BENIGN; "known bad" with the asserted class for attacks).
+OPERATOR_LABELED_FILENAME = "training_data/labeled_flows.jsonl"
+
+
+def _operator_labeled_path(output_dir: str) -> str:
+    return os.path.join(output_dir, OPERATOR_LABELED_FILENAME)
+
+
+def _load_operator_labeled_rows(output_dir: str) -> List[Dict]:
+    path = _operator_labeled_path(output_dir)
+    if not os.path.isfile(path):
+        return []
+    rows: List[Dict] = []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except Exception:  # noqa: BLE001
+                    continue
+    except OSError as exc:  # pragma: no cover
+        logger.warning("Could not read operator labels at %s: %s", path, exc)
+        return []
+    return rows
+
+
+def _build_balanced_weights(
+    y: np.ndarray,
+    operator_weights: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Balanced class weights × optional operator-trust multiplier.
+
+    ``operator_weights`` is a per-sample multiplier (``1.0`` for all
+    non-operator rows, ``>1.0`` for operator-verified rows). The product
+    is what XGBoost uses as ``weight=`` on the DMatrix.
+    """
+    w = compute_sample_weight(class_weight="balanced", y=y).astype(np.float32)
+    if operator_weights is not None:
+        if len(operator_weights) != len(w):
+            raise ValueError("operator_weights length mismatch with y")
+        w = w * operator_weights.astype(np.float32)
+    return w
 
 
 class ModelTrainingPipeline:
@@ -142,6 +200,291 @@ class ModelTrainingPipeline:
 
         return X, y
 
+    # ------------------------------------------------------------------
+    # UNSW-NB15 (pre-split CSVs: UNSW_NB15_training-set.csv /
+    # UNSW_NB15_testing-set.csv). Schema differs from CICIDS2017:
+    # 42 numeric/categorical features + `attack_cat` + binary `label`.
+    # ------------------------------------------------------------------
+    UNSW_NB15_DROP_COLS = ('id', 'attack_cat', 'label')
+    UNSW_NB15_CATEGORICAL = ('proto', 'service', 'state')
+
+    def prepare_unsw_nb15(
+        self,
+        train_csv: str,
+        test_csv: Optional[str] = None,
+    ) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+        """Load and preprocess UNSW-NB15 training (and optional testing) CSVs.
+
+        Returns:
+            X_train, y_train, X_test, y_test — scaled feature matrices and
+            canonical class-id label vectors. X_test / y_test are ``None``
+            when ``test_csv`` is omitted.
+        """
+        try:
+            from backend.ml.contracts import LABEL_TO_CLASS_ID
+        except ModuleNotFoundError:
+            from ml.contracts import LABEL_TO_CLASS_ID  # type: ignore
+
+        def _load(path: str) -> pd.DataFrame:
+            logger.info(f"Loading UNSW-NB15 from {path}")
+            df = pd.read_csv(path, low_memory=False)
+            df = df.replace([np.inf, -np.inf], np.nan).dropna()
+            if 'attack_cat' not in df.columns:
+                raise ValueError(
+                    f"'attack_cat' column missing in {path}; not a UNSW-NB15 file?"
+                )
+            # Normalise label strings (strip, keep BENIGN name mapping via 'Normal')
+            df['attack_cat'] = df['attack_cat'].astype(str).str.strip()
+            df['threat_class'] = df['attack_cat'].map(
+                lambda s: LABEL_TO_CLASS_ID.get(s, -1)
+            ).astype(int)
+            unk = (df['threat_class'] == -1)
+            if unk.any():
+                logger.warning(
+                    "Dropping %d UNSW rows with unmapped attack_cat: %s",
+                    int(unk.sum()),
+                    df.loc[unk, 'attack_cat'].value_counts().to_dict(),
+                )
+                df = df[~unk].copy()
+            return df
+
+        df_train = _load(train_csv)
+        df_test = _load(test_csv) if test_csv else None
+
+        # Feature engineering: one-hot categorical cols across train+test so
+        # the column space is consistent, then strip label columns.
+        frames = [df_train] if df_test is None else [df_train, df_test]
+        combined = pd.concat(frames, keys=range(len(frames)))
+        combined = pd.get_dummies(
+            combined,
+            columns=list(self.UNSW_NB15_CATEGORICAL),
+            drop_first=False,
+            dtype=np.float32,
+        )
+
+        y_combined = combined['threat_class'].values
+        X_combined = combined.drop(
+            columns=[c for c in self.UNSW_NB15_DROP_COLS + ('threat_class',)
+                     if c in combined.columns],
+            errors='ignore',
+        )
+        X_combined = X_combined.select_dtypes(include=[np.number]).values.astype(np.float32)
+
+        # Split back into train / test along the concat keys
+        n_train = len(df_train)
+        X_tr, y_tr = X_combined[:n_train], y_combined[:n_train]
+        X_te = y_te = None
+        if df_test is not None:
+            X_te, y_te = X_combined[n_train:], y_combined[n_train:]
+
+        scaler = StandardScaler()
+        X_tr = scaler.fit_transform(X_tr)
+        if X_te is not None:
+            X_te = scaler.transform(X_te)
+
+        self._pipeline_scaler = scaler
+        self._n_features = X_tr.shape[1]
+        scaler_path = os.path.join(self.output_dir, 'pipeline_scaler.pkl')
+        joblib.dump(scaler, scaler_path)
+        logger.info(
+            "UNSW-NB15 prepared: train=%d test=%s features=%d scaler=%s",
+            len(X_tr),
+            'n/a' if X_te is None else str(len(X_te)),
+            X_tr.shape[1],
+            scaler_path,
+        )
+        return X_tr, y_tr, X_te, y_te
+
+    # ------------------------------------------------------------------
+    # Operator-label integration (Flow Scoring page → training)
+    # ------------------------------------------------------------------
+    def _merge_operator_labeled_rows(
+        self,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+        source_dataset: str,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Merge operator-labeled flows into the training matrix.
+
+        Operator submissions carry a plain-language "operator_weight" tier
+        (1 = unsure … 5 = definitely). That tier is converted to a
+        numeric multiplier (``1.0`` → ``10.0``) and applied on top of the
+        class-balanced weight so human-verified rows dominate the minority
+        classes that hurt Stage 2 macro-F1.
+
+        A row is only merged when its persisted ``feature_vector`` has a
+        length equal to the current ``X_train`` feature dimensionality.
+        Rows submitted without a feature vector (or with a shape mismatch,
+        e.g. UNSW-dim submissions while we're training on CIC) are skipped
+        with a warning — they remain on disk for future runs.
+
+        Returns
+        -------
+        (X_merged, y_merged, operator_multiplier)
+            ``operator_multiplier`` is a per-sample array the same length
+            as ``y_merged`` with ``1.0`` on the original rows and ``> 1.0``
+            on merged operator rows.
+        """
+        try:
+            from backend.ml.contracts import LABEL_TO_CLASS_ID
+        except ModuleNotFoundError:
+            from ml.contracts import LABEL_TO_CLASS_ID  # type: ignore
+
+        rows = _load_operator_labeled_rows(self.output_dir)
+        if not rows:
+            return X_train, y_train, np.ones(len(y_train), dtype=np.float32)
+
+        n_features = X_train.shape[1]
+        extra_X: List[np.ndarray] = []
+        extra_y: List[int] = []
+        extra_w: List[float] = []
+        skipped_shape = 0
+        skipped_label = 0
+        skipped_other = 0
+        for rec in rows:
+            label = str(rec.get("operator_label", "")).strip()
+            class_id = LABEL_TO_CLASS_ID.get(label)
+            if class_id is None:
+                # Frontend sometimes uses the CIC-friendly names — try them.
+                class_id = LABEL_TO_CLASS_ID.get(label.upper())
+            if class_id is None:
+                skipped_label += 1
+                continue
+
+            fv = rec.get("feature_vector")
+            if not isinstance(fv, list) or len(fv) != n_features:
+                skipped_shape += 1
+                continue
+            try:
+                vec = np.asarray(fv, dtype=np.float32)
+            except Exception:
+                skipped_other += 1
+                continue
+
+            # operator_weight is on a 1-5 "plain terms" scale from the UI;
+            # treat 1 as unsure (weight 1.0) and 5 as definitive (weight
+            # 10.0). Confidence multiplies linearly.
+            tier = rec.get("operator_weight")
+            if tier is None:
+                tier = 3
+            try:
+                tier_i = int(tier)
+            except Exception:
+                tier_i = 3
+            tier_i = max(1, min(5, tier_i))
+            tier_mul = {1: 1.0, 2: 2.5, 3: 5.0, 4: 7.5, 5: 10.0}[tier_i]
+            conf = float(rec.get("confidence", 1.0) or 1.0)
+            conf = max(0.0, min(1.0, conf))
+            weight = tier_mul * (0.5 + 0.5 * conf)  # confidence ∈ [0,1] → [0.5,1.0] factor
+
+            extra_X.append(vec)
+            extra_y.append(int(class_id))
+            extra_w.append(float(weight))
+
+        if not extra_X:
+            logger.info(
+                "Operator label merge (%s): 0 merged (skipped shape=%d label=%d other=%d)",
+                source_dataset, skipped_shape, skipped_label, skipped_other,
+            )
+            return X_train, y_train, np.ones(len(y_train), dtype=np.float32)
+
+        X_extra = np.vstack(extra_X).astype(X_train.dtype)
+        y_extra = np.asarray(extra_y, dtype=y_train.dtype)
+        X_merged = np.vstack([X_train, X_extra])
+        y_merged = np.concatenate([y_train, y_extra])
+        mul = np.concatenate([
+            np.ones(len(X_train), dtype=np.float32),
+            np.asarray(extra_w, dtype=np.float32),
+        ])
+        logger.info(
+            "Operator label merge (%s): merged=%d skipped shape=%d label=%d other=%d "
+            "(weight min=%.2f max=%.2f)",
+            source_dataset, len(extra_w), skipped_shape, skipped_label, skipped_other,
+            float(np.min(extra_w)), float(np.max(extra_w)),
+        )
+        return X_merged, y_merged, mul
+
+    def train_all_unsw_nb15(
+        self,
+        train_csv: str,
+        test_csv: Optional[str] = None,
+    ) -> None:
+        """End-to-end training on UNSW-NB15 pre-split files."""
+        logger.info("=" * 60)
+        logger.info("PHASE 2: MODEL TRAINING PIPELINE (UNSW-NB15)")
+        logger.info("=" * 60)
+
+        X_tr, y_tr, X_te, y_te = self.prepare_unsw_nb15(train_csv, test_csv)
+        self._n_train_samples = len(X_tr)
+
+        # Carve a validation slice out of train so metrics mirror CIC path.
+        X_train, X_val, y_train, y_val = train_test_split(
+            X_tr, y_tr, test_size=0.2, stratify=y_tr, random_state=42
+        )
+        logger.info(
+            "Train: %d, Val: %d, Test: %s",
+            len(X_train), len(X_val),
+            'n/a' if X_te is None else str(len(X_te)),
+        )
+
+        X_normal = X_train[y_train == 0]
+        if len(X_normal) > 0:
+            self.train_anomaly_detector(X_normal)
+        else:
+            logger.warning("No BENIGN samples in UNSW train split; skipping anomaly detector")
+
+        # --- Stage 2 accuracy uplift -------------------------------------
+        # UNSW-NB15 is ~68% attack / 32% benign with heavy skew across the
+        # 10-way attack_cat. A uniform XGBoost run plateaus at
+        # val-acc ~0.86 / macro-F1 ~0.59 because the minority classes
+        # (Worms, Shellcode, Analysis, Backdoor) collapse into the majority
+        # label. Fix:
+        #   1) Balanced per-class sample weighting.
+        #   2) Optional operator-trust multiplier (known-good / known-bad
+        #      rows submitted via the Flow Scoring page — see
+        #      `_merge_operator_labeled_rows`).
+        #   3) Deeper trees + slower learning rate + more boost rounds,
+        #      tuned for the richer 190+ dim UNSW one-hot feature space.
+        X_train, y_train, operator_mul = self._merge_operator_labeled_rows(
+            X_train, y_train, source_dataset="unsw-nb15",
+        )
+        sample_weight = _build_balanced_weights(y_train, operator_weights=operator_mul)
+
+        unsw_hparams: Dict = {
+            "max_depth": 10,
+            "learning_rate": 0.05,
+            "min_child_weight": 2.0,
+            "subsample": 0.85,
+            "colsample_bytree": 0.85,
+            "reg_lambda": 1.5,
+            "reg_alpha": 0.1,
+            "gamma": 0.1,
+        }
+        self.train_threat_classifier(
+            X_train, y_train, X_val, y_val,
+            sample_weight=sample_weight,
+            hyperparams=unsw_hparams,
+            num_rounds=1200,
+            early_stopping_rounds=75,
+        )
+
+        # Optional held-out test evaluation
+        if X_te is not None and y_te is not None:
+            try:
+                clf = ThreatClassifier.load(
+                    os.path.join(self.output_dir, 'threat_classifier.json'),
+                    use_gpu='cuda' in self.device,
+                )
+                metrics = clf.evaluate(X_te, y_te)
+                logger.info("UNSW held-out test accuracy: %.4f", metrics.get('accuracy', 0.0))
+                logger.info("UNSW held-out test macro-F1: %.4f", metrics.get('macro_f1', 0.0))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Held-out evaluation skipped: %s", e)
+
+        logger.info("=" * 60)
+        logger.info("PHASE 2 MODEL TRAINING COMPLETE (UNSW-NB15)")
+        logger.info("=" * 60)
+
     def train_anomaly_detector(self, X_train: np.ndarray):
         """Train anomaly detection engine."""
         logger.info("Starting anomaly detector training...")
@@ -165,8 +508,20 @@ class ModelTrainingPipeline:
 
     def train_threat_classifier(self, X_train: np.ndarray, y_train: np.ndarray,
                                X_val: Optional[np.ndarray] = None,
-                               y_val: Optional[np.ndarray] = None):
-        """Train threat classifier."""
+                               y_val: Optional[np.ndarray] = None,
+                               sample_weight: Optional[np.ndarray] = None,
+                               hyperparams: Optional[Dict] = None,
+                               num_rounds: int = 500,
+                               early_stopping_rounds: int = 50):
+        """Train threat classifier.
+
+        Args:
+            sample_weight: Per-sample weights from
+                :func:`_build_balanced_weights` (class-balanced × operator
+                trust). ``None`` falls back to uniform weighting.
+            hyperparams: Optional XGBoost param overrides (e.g. deeper
+                trees on UNSW-NB15 where the feature set is richer).
+        """
         logger.info("Starting threat classifier training...")
 
         classifier = ThreatClassifier(use_gpu='cuda' in self.device)
@@ -174,8 +529,10 @@ class ModelTrainingPipeline:
         classifier.train(
             X_train, y_train,
             X_val, y_val,
-            num_rounds=500,
-            early_stopping_rounds=50
+            num_rounds=num_rounds,
+            early_stopping_rounds=early_stopping_rounds,
+            sample_weight=sample_weight,
+            hyperparams=hyperparams,
         )
 
         # Evaluate
@@ -250,7 +607,18 @@ class ModelTrainingPipeline:
         self.train_anomaly_detector(X_normal)
 
         # 3. Train threat classifier
-        self.train_threat_classifier(X_train, y_train, X_val, y_val)
+        # Balanced class weights correct for CICIDS2017's BENIGN-heavy imbalance
+        # (>80% of samples). Operator-labeled flows whose feature vector
+        # matches the CIC dimensionality are merged here as known-good /
+        # known-bad ground truth with a higher trust multiplier.
+        X_train, y_train, operator_mul = self._merge_operator_labeled_rows(
+            X_train, y_train, source_dataset="cicids2017",
+        )
+        sample_weight = _build_balanced_weights(y_train, operator_weights=operator_mul)
+        self.train_threat_classifier(
+            X_train, y_train, X_val, y_val,
+            sample_weight=sample_weight,
+        )
 
         # 4. Train payload analyzer (if payload data available)
         # CICIDS2017 doesn't have raw payloads; train on a small synthetic

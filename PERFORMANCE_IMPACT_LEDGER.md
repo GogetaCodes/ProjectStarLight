@@ -1,4 +1,10 @@
-# Performance Impact Ledger — SBIR Phase II Remediation
+# Performance Impact Ledger — Code Hardening (BF1–BF8)
+
+> **Important:** All figures in this ledger are **theoretical estimates** based on
+> code inspection and algorithmic complexity analysis. They were not produced by
+> benchmark measurements against a running system with trained models. The ML
+> pipeline inference numbers are irrelevant until model artifacts are trained and
+> loaded. Do not cite these as measured results in any SBIR deliverable.
 
 | Finding ID | Change | Latency Impact | Memory Impact | Throughput Impact |
 |-----------|--------|---------------|---------------|-------------------|
@@ -31,9 +37,17 @@
 |--------|--------|-------|-------|
 | Per-request overhead (auth + middleware) | ~0.1ms | ~0.25ms | +0.15ms |
 | Per-inference overhead (ML pipeline) | ~50ms | ~50.2ms | +0.2ms |
-| Model load time (one-time) | ~2s | ~2.005s | +5ms |
+| Model load time (one-time) | ~2s | ~2.005s | +5ms (theoretical; models not yet trained) |
 | Memory per active flow | ~512 bytes | ~560 bytes | +48 bytes |
-| Worst-case signature latency | Unbounded | 10ms | **Improved** |
-| Tail latency (P99) | Unbounded | Bounded | **Improved** |
+| Worst-case signature latency | Unbounded | 10ms | **Improved** (circuit breaker implemented) |
+| Tail latency (P99) | Unbounded | Bounded | **Improved** (circuit breaker implemented) |
 
-**Conclusion:** Total per-request overhead increase is <0.4ms — well within the 1ms budget for security controls. Model loading adds 5ms one-time cost. Memory overhead is negligible (<100 bytes/flow). Two changes (MML-002, FW-007) actually *improve* performance.
+**Conclusion (code-level):** Auth and middleware overhead is approximately +0.15 ms/request
+based on algorithm complexity (HMAC comparison, Redis bucket lookup). Two changes
+(MML-002: skip pickle overhead; FW-007: 10 ms signature cap) improve performance.
+
+**What this ledger does NOT measure:** ML inference latency. The per-inference overhead
+numbers (+0.2 ms over a ~50 ms baseline) are hypothetical. The 50 ms ML baseline itself
+was never benchmarked — no trained model artifacts exist to benchmark against. Actual
+end-to-end latency figures must be produced after the training run and committed to
+`docs/ml/training_results.md`.

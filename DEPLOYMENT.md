@@ -1,4 +1,10 @@
-# AI Firewall - Phase 1 Deployment & Testing Guide
+# AI Firewall - Deployment & Testing Guide
+
+> **Status (April 2026):** This guide covers bringing up the code stack. The
+> system will run but will not make real threat decisions until the ML training
+> pipeline is executed \u2014 see [README.md](README.md) \u00a7 "Training the Models".
+> `/readyz` will return 503 until trained model artifacts exist and the LLM
+> manifest is signed. This is fail-closed behaviour by design.
 
 ## System Requirements
 

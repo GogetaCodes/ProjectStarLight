@@ -496,8 +496,19 @@ export interface TrainingDataSubmission {
   flow: FlowScoreRequest;
   operator_label: string;
   confidence: number;
+  /**
+   * Trust tier, 1-5:
+   *   1 = Unsure
+   *   2 = Probably
+   *   3 = Confident (default)
+   *   4 = Very sure
+   *   5 = Definitely (known good / known bad)
+   * Feeds a per-sample weight multiplier at training time.
+   */
+  operator_weight?: number;
   notes?: string;
   score_result?: Record<string, unknown>;
+  feature_vector?: number[];
 }
 
 export interface TrainingDataResponse {
@@ -517,5 +528,35 @@ export const submitTrainingData = (data: TrainingDataSubmission) =>
 
 export const fetchTrainingDataStats = () =>
   api.get<TrainingDataStats>('/api/v1/ml/training-data/stats');
+
+// ── LLM-assisted Classification Suggestion ────────────────────────────
+
+export interface ClassifySuggestResponse {
+  flow_key: string;
+  suggested_label: string;
+  alternative_labels: { class: string; probability: number }[];
+  suggested_action: string;
+  suggested_rule: {
+    action: string;
+    protocol: string;
+    src_ip: string;
+    dst_ip: string;
+    dst_port: number;
+    iptables: string;
+    suricata: string;
+    summary: string;
+  };
+  explanation: string;
+  severity: string;
+  confidence: number;
+  mitre_techniques: string[];
+  ml_scores: Record<string, unknown>;
+  backend: string;
+  latency_ms: number;
+  timestamp: string;
+}
+
+export const classifySuggest = (data: FlowScoreRequest) =>
+  api.post<ClassifySuggestResponse>('/api/v1/ml/classify-suggest', data);
 
 export default api;

@@ -1,6 +1,10 @@
-# Phase 2: Machine Learning Threat Detection - Implementation Guide
+# Phase 2: Machine Learning Threat Detection \u2014 Training & Validation Guide
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
+
+> **Status (April 2026):** This guide describes the training and validation workflow.
+> Training has not yet been executed. No model artifacts exist. Complete the
+> training run in this guide before proceeding to integration testing.
 
 Complete guide to training, deploying, and validating Phase 2 ML threat detection models.
 
@@ -10,7 +14,7 @@ Complete guide to training, deploying, and validating Phase 2 ML threat detectio
 
 ### 1. Prepare Training Data
 
-Download datasets and place in `datasets/` directory:
+CICIDS2017 CSVs are in `MachineLearningCVE/`. Place any additional datasets in `datasets/`:
 
 ```bash
 # CICIDS2017 (Recommended - 2.8M flows, 8 attack types)

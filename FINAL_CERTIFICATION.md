@@ -1,11 +1,17 @@
-# FINAL CERTIFICATION REPORT
-# AI Firewall — SBIR Phase II Code Remediation
+# CODE REMEDIATION CERTIFICATION REPORT
+# AI Firewall — SBIR Phase I Hardening (BF1–BF8)
 
 ---
 
 ## Certification Statement
 
-I certify that the AI-Powered Adaptive Firewall codebase has undergone systematic remediation across all four analysis lenses (Software Engineering, Mathematical/ML Foundations, ML Operations, Firewall/Security). All **5 Critical** and **13 High** findings have been resolved. All **10 Medium** findings have been resolved or verified as already mitigated. **2 Low** findings have been deferred with documented rationale.
+This report certifies that the AI-Powered Adaptive Firewall codebase has undergone systematic code-level remediation across four analysis lenses (Software Engineering, Mathematical/ML Foundations, ML Operations, Firewall/Security). All **5 Critical** and **13 High** code findings have been resolved. All **10 Medium** findings have been resolved or verified as already mitigated. **2 Low** findings have been deferred with documented rationale.
+
+**Scope of this certification:** Code correctness, security patterns, and supply-chain controls only. This certification does NOT cover:
+- ML model training or inference accuracy (no trained model artifacts exist)
+- End-to-end system validation against live network traffic
+- LLM narrative performance (Ollama integration is fallback-only)
+- TRL 6 system-level demonstration (see TRL Assessment below)
 
 ---
 
@@ -56,25 +62,36 @@ I certify that the AI-Powered Adaptive Firewall codebase has undergone systemati
 
 ## TRL Advancement
 
-**Pre-remediation TRL:** 5 (Component validation in relevant environment)  
-**Post-remediation TRL:** 6 (System demonstrated in relevant environment with security controls)
+**Pre-remediation TRL:** 4 (Technology validated in lab — code existed but had critical security defects)  
+**Post-remediation TRL:** 4–5 (Code hardened; security controls implemented; ML models not trained; no end-to-end validation on live traffic)
+
+**Honest TRL narrative:** TRL 5 requires component validation in a relevant environment with real data flowing through the system. TRL 6 requires system-level demonstration. Neither is achievable without: (a) trained model artifacts, (b) Ollama LLM integration validated in live mode, and (c) end-to-end testing against real network traffic. These remain open Phase II deliverables.
 
 ---
 
-## Compliance Gate: PASSED
+## Code-Level Gate: PASSED
 
-- [x] Zero Critical findings open
-- [x] Zero High findings open  
-- [x] All CMMC Level 2 controls addressed
-- [x] Adversarial ML mitigations verified
-- [x] Performance impact < 1ms per request
-- [x] No new dependencies introduced
-- [x] All files pass syntax verification
-- [x] SBIR framing report generated
-- [x] Performance impact ledger generated
+- [x] Zero Critical code findings open
+- [x] Zero High code findings open
+- [x] All CMMC Level 2 controls addressed in code
+- [x] Adversarial ML mitigations in code (weights_only=True, HMAC integrity, per-thread CUDA streams)
+- [x] Auth/middleware overhead <1 ms/request (theoretical; pre-training)
+- [x] No new runtime dependencies introduced
+- [x] All remediated files pass `py_compile` syntax check
+- [x] Bandit: 0 HIGH severity findings
+- [x] npm audit (prod deps): 0 HIGH/CRITICAL
+
+## System-Level Gate: NOT YET EVALUATED
+
+- [ ] ML model training completed with real data
+- [ ] Per-class F1 ≥ 0.90 macro-average on held-out test split
+- [ ] LLM integration in live mode (TTFT P50 ≤ 400 ms)
+- [ ] End-to-end capture → ML → decision validated on live traffic
+- [ ] Test coverage ≥ 60% line coverage
+- [ ] Red team exercise completed with findings documented
 
 ---
 
-**Certification Date:** 2025-01-XX  
-**Remediation Agent:** Automated SBIR Phase II Patch Loop  
-**Review Status:** Ready for human review and Docker build validation
+**Code Remediation Date:** April 21, 2026
+**System Validation Status:** Pending Phase II execution
+**Review Status:** Code hardening confirmed. Human review required before any operational claim.

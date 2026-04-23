@@ -46,7 +46,9 @@ class ThreatClassifier:
               X_val: Optional[np.ndarray] = None,
               y_val: Optional[np.ndarray] = None,
               num_rounds: int = 500,
-              early_stopping_rounds: int = 50):
+              early_stopping_rounds: int = 50,
+              sample_weight: Optional[np.ndarray] = None,
+              hyperparams: Optional[Dict] = None):
         """
         Train XGBoost classifier with optional validation set.
 
@@ -57,8 +59,20 @@ class ThreatClassifier:
             y_val: Validation labels (optional)
             num_rounds: Boosting rounds
             early_stopping_rounds: Stop if no improvement for N rounds
+            sample_weight: Per-sample weights (e.g. balanced class weights
+                multiplied by operator-label boost). Length must equal
+                ``len(X_train)``. ``None`` = uniform weights.
+            hyperparams: Optional override dict merged into the XGBoost
+                params (e.g. ``{'max_depth': 10, 'learning_rate': 0.05}``).
         """
         logger.info(f"Training threat classifier on {len(X_train)} samples")
+        if sample_weight is not None:
+            logger.info(
+                "Using per-sample weights (min=%.3f max=%.3f mean=%.3f)",
+                float(np.min(sample_weight)),
+                float(np.max(sample_weight)),
+                float(np.mean(sample_weight)),
+            )
 
         # Configure XGBoost for multi-class
         params = {
@@ -73,6 +87,8 @@ class ThreatClassifier:
             'reg_alpha': 0,
             'reg_lambda': 1,
         }
+        if hyperparams:
+            params.update({k: v for k, v in hyperparams.items() if v is not None})
 
         # Use GPU if available — XGBoost 2.x uses `device` instead of deprecated gpu_hist/gpu_id
         if self.use_gpu:
@@ -85,7 +101,7 @@ class ThreatClassifier:
             logger.info("Using CPU for training")
 
         # Prepare DMatrix
-        dtrain = xgb.DMatrix(X_train, label=y_train)
+        dtrain = xgb.DMatrix(X_train, label=y_train, weight=sample_weight)
 
         eval_set = []
         if X_val is not None and y_val is not None:

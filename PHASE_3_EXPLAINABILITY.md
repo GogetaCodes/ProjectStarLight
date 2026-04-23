@@ -1,9 +1,9 @@
 # Phase 3: ML Explainability & LLM Integration
 
-**Status:** Complete ✅  
-**Date:** 2026-04-16  
-**Components:** 7 files created/modified, 1,200+ lines of code  
-**Focus:** Interpretability for security operations, threat narrative generation scaffold
+**Status:** Code complete — SHAP, attention maps, and LLM narrative scaffold are implemented.
+**LLM state:** Template-fallback only. Ollama not connected. Latency KPIs not yet met.
+**Date:** 2026-04-16
+**Components:** 7 files created/modified, 1,200+ lines of code
 
 ---
 

@@ -1,15 +1,41 @@
-# SBIR Phase II — Code Remediation & Compliance Report
+# SBIR Phase I Code Hardening Report
 
-**Project:** AI-Powered Adaptive Firewall  
-**Contract Phase:** SBIR Phase II  
-**Date:** 2025-01-XX  
-**TRL Assessment:** TRL 5 → TRL 6 (post-remediation)
+**Project:** AI-Powered Adaptive Firewall
+**Contract Phase:** SBIR Phase I (code hardening in preparation for Phase II)
+**Date:** April 21, 2026
+**TRL Assessment:** TRL 4 → TRL 4–5 (post-remediation)
 
 ---
 
 ## Executive Summary
 
-This report documents the systematic code remediation performed on the AI Firewall prototype to advance from TRL 5 (component validation in relevant environment) to TRL 6 (system/subsystem model demonstrated in relevant environment). 27 findings were identified across 4 analysis lenses; all Critical and High findings have been resolved.
+This report documents systematic code-level remediation on the AI Firewall prototype.
+27 code findings were identified across 4 analysis lenses; all Critical and High
+findings have been resolved. The remediation improved the security posture of the
+code and established the infrastructure patterns required for Phase II.
+
+**What this remediation accomplished:**
+- Eliminated all critical security defects (hardcoded secrets, pickle RCE vectors,
+  CORS wildcard, no rate limiting, unbounded signature matching)
+- Established Ed25519-signed audit hash-chain, per-principal API keys, RFC 7807
+  error envelopes, and CMMC Level 2 control mappings in code
+- Hardened the frontend supply chain (Vite 5, nginx-unprivileged, CSP/HSTS, no
+  compile-time secret leakage)
+
+**What this remediation did NOT accomplish:**
+- Training the ML models. No model artifacts exist. The system cannot perform
+  threat classification, anomaly detection, or payload analysis.
+- End-to-end validation on live network traffic.
+- LLM narrative integration. Ollama is not connected; the narrative generator
+  operates in template-fallback mode. Measured TTFT P50 = 4,091 ms vs.
+  400 ms threshold — 10× over budget.
+- Advancing TRL beyond 4–5. TRL 6 requires a demonstrated working system,
+  not a hardened code skeleton.
+
+**TRL claim correction:** Earlier drafts of this report and the README claimed
+TRL 6. That claim is not supportable. TRL 6 requires the system to be
+demonstrated working in a relevant environment with real data. The training
+pipeline has not been run, and no trained weights exist.
 
 ---
 
