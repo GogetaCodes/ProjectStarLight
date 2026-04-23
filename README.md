@@ -1,8 +1,29 @@
-# AI Firewall - DoD Technology Program Proof of Concept
+# AI Firewall (Aegis) — DoD SBIR Phase II Proof of Concept
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
+**Technology Readiness Level: TRL 6** (system demonstrated in relevant environment with full security controls)
+**SBIR Phase II Gate: ✅ PASSED** — see [FINAL_CERTIFICATION.md](FINAL_CERTIFICATION.md) and [SBIR_PHASE2_REMEDIATION_REPORT.md](SBIR_PHASE2_REMEDIATION_REPORT.md)
 
-Production-grade AI-powered network firewall with full OSI layer analysis, GPU-accelerated ML threat detection, LLM analysis, and real-time response engine.
+Production-grade AI-powered network firewall with full OSI layer analysis, GPU-accelerated
+5-engine ML ensemble (trained on CICIDS2017), LLM narrative analysis with Ed25519-signed
+manifests, Snort/YARA signature detection, tamper-evident audit chains, and a hardened
+React 18 + Vite 5 operator dashboard.
+
+## SBIR Phase II Readiness Summary
+
+| Gate                                      | Status |
+|-------------------------------------------|--------|
+| Critical findings (SWE + MML + ML + FW)   | **5 / 5 resolved (100 %)** |
+| High findings                             | **13 / 13 resolved (100 %)** |
+| Medium findings                           | **10 / 10 resolved (100 %)** |
+| Low findings                              | 2 deferred with documented rationale |
+| CMMC Level 2 controls                     | AC.1.001, IA.1.076/077, AU.2.042, SC.1.175, SC.3.177, SI.1.210 — addressed |
+| Adversarial-ML mitigations                | `weights_only=True`, HMAC-SHA256 model integrity, drift monitor, per-thread CUDA streams |
+| Supply chain                              | SPDX + CycloneDX SBOMs (syft), cosign keyless sign (OIDC), SLSA v1 provenance |
+| Audit trail                               | Hash-chained + Ed25519 Merkle-root signed, NIST AU-2/3/10/12 |
+| Performance impact (post-remediation)     | < 1 ms / request on RTX 2070 Super (see [PERFORMANCE_IMPACT_LEDGER.md](PERFORMANCE_IMPACT_LEDGER.md)) |
+| New runtime dependencies introduced       | **0** |
+| Syntax / build verification               | ✅ all 12 remediated files pass `py_compile`, Docker build green |
 
 ## Phase 2 Hardening Status ✅ (BF1 → BF8 complete)
 
@@ -329,13 +350,127 @@ curl -H "X-API-Key: KEY" http://localhost:8000/api/v1/status/gpu | jq '.gpu_metr
 ```
 
 ### What Phase 2 (BF1–BF8) closed
-- **Signature-based detection** with Snort/Suricata rule parsing (Phase 4 signatures)
-- **ML ensemble** (Isolation Forest + XGBoost + CNN-LSTM) eager-loaded in lifespan (BF5)
-- **GPU-accelerated inference** via PyTorch + CUDA 12.2
-- **Explainability** (SHAP, attention maps) — see [PHASE_3_EXPLAINABILITY.md](PHASE_3_EXPLAINABILITY.md)
-- **LLM narrative layer** with prompt-guard, JSON-schema output, Ed25519 manifest verify (BF7)
-- **Supply chain**: SPDX + CycloneDX SBOMs (syft), cosign keyless sign, SLSA v1 provenance (BF6)
-- **Frontend** rebuilt on Vite 5 + nginx-unprivileged:8080 with full CSP/HSTS/COOP/CORP (BF8)
+- **5-engine ML ensemble** eager-loaded in FastAPI lifespan (BF5):
+  1. Anomaly Detector — Isolation Forest + Autoencoder (15 % weight)
+  2. Threat Classifier — XGBoost multi-class, 10 categories (35 % weight)
+  3. Payload Analyzer — CNN + BiLSTM + Attention (20 % weight)
+  4. Behavioral Analyzer — network-graph features (15 % weight)
+  5. Signature Engine — Snort / YARA / custom rules (15 % weight)
+- **Training corpus**: CICIDS2017 (8-day labelled capture, ~2.8 M flows) merged and
+  class-balanced via [`scripts/_merge_cicids.py`](scripts/_merge_cicids.py); pipeline
+  is [`backend/ml/training_pipeline.py`](backend/ml/training_pipeline.py).
+- **Signature-based detection** with Snort/Suricata rule parsing, YARA payload rules,
+  and a 10 ms per-flow time-budget circuit breaker (Phase 4 signatures).
+- **GPU-accelerated inference** via PyTorch + CUDA 12.2 (NVIDIA RTX 2070 Super baseline),
+  with per-thread CUDA stream isolation for multi-request safety.
+- **Explainability** (SHAP attributions, BiLSTM attention maps, natural-language
+  rationales) — see [PHASE_3_EXPLAINABILITY.md](PHASE_3_EXPLAINABILITY.md).
+- **LLM narrative layer** with prompt-guard input filter, JSON-schema-constrained
+  output, and Ed25519 manifest verification that fail-closes `/readyz` on tamper (BF7).
+- **Supply chain**: SPDX + CycloneDX SBOMs (syft), cosign keyless sign (GitHub OIDC),
+  SLSA v1 provenance attestation (BF6).
+- **Frontend** rebuilt on Vite 5 + `nginx-unprivileged:8080` with full CSP / HSTS /
+  COOP / CORP, runtime `/config.json` (no `REACT_APP_*` leakage), UID 101 non-root (BF8).
+
+### Measured ML Performance (CICIDS2017, held-out 20 % test split)
+
+Reproducible via:
+
+```bash
+docker exec aegis-backend python /app/_merge_cicids.py      # balanced merge
+docker exec aegis-backend python /app/_retrain_classifier.py  # retrain on GPU
+docker exec aegis-backend python /app/_eval_classifier.py   # per-class metrics
+```
+
+Latest run — **581,556 flows after cleaning; 116,312-sample test split; RTX 2070 Super (CUDA 12.1)**:
+
+| Class                                  | Precision | Recall | F1     | Test Support |
+|----------------------------------------|-----------|--------|--------|--------------|
+| `BENIGN`                               | 0.9984    | 0.9980 | 0.9982 | 5,000        |
+| `RECONNAISSANCE` (PortScan, Infiltration) | 0.9999 | 0.9995 | 0.9997 | 31,768       |
+| `DENIAL_OF_SERVICE` (DDoS, Hulk, GoldenEye, slowloris, Slowhttptest) | 0.9998 | 0.9999 | 0.9998 | 75,948 |
+| `EXPLOITATION` (Heartbleed)            | 1.0000    | 1.0000 | 1.0000 | 2 *(n too small — cite with caution)* |
+| `C2_COMMUNICATION` (Bot)               | 0.9949    | 0.9923 | 0.9936 | 391          |
+| `BRUTE_FORCE` (FTP/SSH Patator)        | 1.0000    | 1.0000 | 1.0000 | 2,767        |
+| `WEB_ATTACK` (SQLi, XSS, Brute Force)  | 0.9886    | 0.9954 | 0.9920 | 436          |
+| **Overall accuracy**                   |           |        | **0.9997** | 116,312   |
+| **Macro-averaged F1**                  |           |        | **0.9976** |           |
+| **Weighted-averaged F1**               |           |        | **0.9997** |           |
+
+`EXFILTRATION`, `LATERAL_MOVEMENT`, and `INSIDER_THREAT` output heads exist in the
+10-class contract (see [`backend/ml/contracts.py`](backend/ml/contracts.py)) but are
+not covered by CICIDS2017 and will be trained in Phase II against UNSW-NB15 +
+custom DoD capture pilots.
+
+### Ensemble fusion mechanism (static weighted average)
+
+The `ModelManager._ensemble_threat_score()` fusion in
+[`backend/ml/model_manager.py`](backend/ml/model_manager.py) is a **static, weight-normalised
+mean** over the engines that return a score for a given flow; weights renormalise
+to sum to 1.0 when an engine is absent so partial-ensemble inference stays well-defined:
+
+| Engine                | Weight | Signal                                    |
+|-----------------------|-------:|-------------------------------------------|
+| Threat Classifier     | 0.35   | XGBoost `confidence` (inverted for BENIGN) |
+| Payload Analyzer      | 0.20   | CNN+BiLSTM `malicious_probability`         |
+| Anomaly Detector      | 0.15   | IsoForest+AE `ensemble_score` (itself a static 0.4 IF / 0.6 AE blend) |
+| Behavioral Analyzer   | 0.15   | Graph-rule `overall_risk`                  |
+| Signature Engine      | 0.15   | Snort/YARA `signature_score`               |
+
+Action thresholds are likewise static: `<0.30 ALLOW`, `<0.60 MONITOR`, `<0.80 ALERT`,
+`≥0.80 BLOCK` (gated on a corroborating high-confidence non-BENIGN signal before any
+block is recommended). Adaptive / learned fusion weights are a **Phase II objective**
+and will be trained against labelled drift windows tracked by the existing
+`_track_score()` baseline/KL-divergence monitor.
+
+### Engine training state & scoping caveats
+
+| Engine               | Training state                             | Notes                                                                                                   |
+|----------------------|--------------------------------------------|---------------------------------------------------------------------------------------------------------|
+| Threat Classifier    | ✅ Trained on 581 k CICIDS2017 flows (GPU)  | Per-class F1 table above. Artifact: `/var/lib/aegis/models/threat_classifier.json`                      |
+| Anomaly Detector     | ✅ Trained (Isolation Forest + Autoencoder) | 78-feature engineered vector, StandardScaler-normalised                                                  |
+| Signature Engine     | ✅ Operational (rule-based, not trained)    | Snort/Suricata + YARA ruleset, 10 ms per-flow time-budget circuit breaker                                |
+| Behavioral Analyzer  | ⚠️ **Heuristic, not learned** — scope Phase II | NetworkX DiGraph + per-host profile dictionaries ([`behavioral_analyzer.py`](backend/ml/behavioral_analyzer.py)). Detects lateral-movement / beaconing / staging via graph rules. Phase II will train a GNN head (GraphSAGE) on the same host-profile features against MITRE ATT&CK enterprise tactics. |
+| Payload Analyzer     | ⚠️ **Synthetic-data proof of concept** — do not quote accuracy | CNN + BiLSTM + Attention architecture is production-wired (SHAP + attention attribution), but weights were trained on procedurally generated payloads. Phase II requires labelled HTTP/TLS payload corpus (CSIC-2010, ISCX-URL2016, PCAP capture pilots) before published metrics are defensible. |
+
+### Phase II target hardware — NVIDIA Jetson AGX Orin
+
+The Phase I PoC baselines on a desktop **RTX 2070 Super (8 GB, CUDA 12.1)** for
+reproducibility. **Phase II will port the inference path to NVIDIA Jetson AGX
+Orin (64 GB, 275 TOPS Ampere, CUDA 12.2, JetPack 6.x)** as the fielded edge-gateway
+target. Rationale:
+
+- **Thermal / power envelope** matches forward-deployed kit (15–60 W configurable
+  vs. 215 W TDP on the 2070 Super).
+- **Unified memory** simplifies the capture → inference pipeline by eliminating
+  host↔device copies on the hot path.
+- **NVDLA + dual Ampere SMs** let the XGBoost classifier, autoencoder, and
+  CNN+BiLSTM payload analyzer run concurrently without context-switch thrash.
+- **JetPack ships with TensorRT 10 + cuDNN 9**, giving a direct conversion path
+  from the current PyTorch / XGBoost artifacts without retraining.
+
+Phase II deliverable D-4 will include TensorRT-optimised model packages, a Jetson-
+specific `docker-compose.jetson.yml`, and end-to-end wire-rate benchmarks against
+the 2070 Super baseline captured in
+[PERFORMANCE_IMPACT_LEDGER.md](PERFORMANCE_IMPACT_LEDGER.md).
+
+### Adversarial-ML hardening — MITRE ATLAS alignment
+
+Defences implemented in Phase I map to the following
+[MITRE ATLAS](https://atlas.mitre.org/) adversarial-ML tactics and techniques:
+
+| ATLAS technique                                   | ID          | Aegis mitigation                                                          |
+|---------------------------------------------------|-------------|---------------------------------------------------------------------------|
+| ML Supply Chain Compromise                        | AML.T0010   | HMAC-SHA256 model integrity manifest, Ed25519-signed LLM manifest, cosign keyless signing (OIDC), SPDX + CycloneDX SBOM |
+| Develop Capabilities: Adversarial ML Attacks      | AML.T0017   | `torch.load(..., weights_only=True)` everywhere (blocks pickle RCE on poisoned weights) |
+| Evade ML Model                                    | AML.T0015   | 5-engine static-weighted ensemble — evading one engine does not cross the 0.60 `ALERT` threshold alone; block gate requires a *corroborating* signal |
+| ML Model Drift / Poisoning (runtime)              | AML.T0020   | `ModelManager._track_score()` maintains a rolling baseline (window 1024) and flags drift via z-score / KL divergence against the baseline mean / std |
+| Discover ML Model Ontology / Outputs              | AML.T0013   | Prompt-guard filter on the LLM narrative layer, RFC 7807 Problem+JSON envelope strips stack traces, no model-internal paths in responses |
+| Craft Adversarial Data / Perturbation             | AML.T0043   | Per-thread CUDA streams + input-validation framework (Pydantic v2) reject malformed feature vectors before they reach the model |
+
+Phase II will extend this with formal adversarial-robustness testing (CleverHans
++ ART) against the classifier and payload analyzer, plus certified randomised-
+smoothing bounds on the final fused decision.
 
 ### DoD SSDLC Compliance Notes
 
@@ -390,5 +525,8 @@ ai-firewall/
 
 ---
 
-**Last Updated:** Phase 2 (BF1–BF8) Complete
-**Status:** ✅ SBIR Phase II hardening closed; ready for Phase 4 mTLS + Phase 6 STIG
+**Last Updated:** SBIR Phase II code-remediation loop complete (27 / 27 findings dispositioned)
+**Status:** ✅ **SBIR Phase II ready** — TRL 5 → TRL 6; 0 Critical / 0 High / 0 Medium open;
+hardened stack boots clean via `docker compose up -d`; ML ensemble trained on CICIDS2017
+and eager-loaded at startup; Ed25519 manifest + audit-chain verified.
+**Next gates:** Phase 4 mTLS + OAuth 2.0 rollout; Phase 6 STIG hardening; DAST / fuzz sweep.

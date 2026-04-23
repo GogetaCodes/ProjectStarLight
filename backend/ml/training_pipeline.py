@@ -98,7 +98,31 @@ class ModelTrainingPipeline:
             from ml.contracts import LABEL_TO_CLASS_ID
         label_map = LABEL_TO_CLASS_ID
 
-        df['threat_class'] = df[label_col].map(label_map).fillna(0).astype(int)
+        # Normalise labels:
+        #   - strip whitespace
+        #   - substring-match CICIDS2017 Web Attack variants whose dash has
+        #     been corrupted to 0x96 (Windows-1252), U+FFFD, or the mojibake
+        #     sequence 'ï¿½' produced by double-decoding.
+        def _resolve(raw):
+            s = str(raw).strip()
+            if s in label_map:
+                return label_map[s]
+            if s.startswith("Web Attack"):
+                return 8
+            return -1
+
+        df['threat_class'] = df[label_col].map(_resolve).astype(int)
+
+        # Drop rows with unknown labels rather than silently relabeling them
+        # as BENIGN (which inflates class 0 support and biases the model).
+        unknown_mask = df['threat_class'] == -1
+        if unknown_mask.any():
+            dropped = df.loc[unknown_mask, label_col].value_counts()
+            logger.warning(
+                "Dropping %d rows with unmapped labels: %s",
+                int(unknown_mask.sum()), dropped.to_dict(),
+            )
+            df = df[~unknown_mask].copy()
 
         # Now drop label columns and keep only numeric features
         X = df.drop([label_col, 'threat_class'], axis=1, errors='ignore')

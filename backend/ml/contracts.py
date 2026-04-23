@@ -68,24 +68,32 @@ LABEL_TO_CLASS_ID: Dict[str, int] = {
     "Infiltration": 1,
     "Port Scan": 1,
     "PortScan": 1,
-    # Denial of service
+    # Denial of service  (CICIDS2017 uses mixed casing across capture days)
     "DDoS": 2,
     "DoS GoldenEye": 2,
     "DoS SlowHTTPTest": 2,
+    "DoS Slowhttptest": 2,
     "DoS Slowloris": 2,
+    "DoS slowloris": 2,
     "DoS Hulk": 2,
     # Exploitation
     "Heartbleed": 3,
+    # C2 communication
+    "Bot": 5,
     # Brute force
     "FTP-Patator": 7,
     "SSH-Patator": 7,
-    # Web attacks
+    # Web attacks — the CICIDS2017 en-dash appears as 0x96 (Windows-1252) or
+    # as the U+FFFD replacement char depending on the CSV encoding chain.
     "Web Attack - Brute Force": 8,
-    "Web Attack \u0096 Brute Force": 8,  # CICIDS2017 encoding artifact
+    "Web Attack \u0096 Brute Force": 8,
+    "Web Attack \ufffd Brute Force": 8,
     "Web Attack - XSS": 8,
     "Web Attack \u0096 XSS": 8,
+    "Web Attack \ufffd XSS": 8,
     "Web Attack - Sql Injection": 8,
     "Web Attack \u0096 Sql Injection": 8,
+    "Web Attack \ufffd Sql Injection": 8,
 }
 
 

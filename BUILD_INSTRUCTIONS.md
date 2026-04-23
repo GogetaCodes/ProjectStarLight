@@ -1,11 +1,19 @@
-# AI Firewall - Build & Deployment Guide
+# AI Firewall (Aegis) — Build & Deployment Guide
+
+**SBIR Phase II Status: ✅ READY** — TRL 6, all Critical / High / Medium findings closed.
+See [FINAL_CERTIFICATION.md](FINAL_CERTIFICATION.md) and
+[SBIR_PHASE2_REMEDIATION_REPORT.md](SBIR_PHASE2_REMEDIATION_REPORT.md) for the
+formal certification package; [README.md](README.md) has the high-level architecture
+and gate scoreboard.
 
 ## Phase 2 Hardening Addendum (BF1 → BF8)
 
 This guide was authored during Phase 1. Phase 2 remediation (BF1 → BF8, see
 [FINDINGS_LEDGER.md](FINDINGS_LEDGER.md)) has changed several build-time and
-runtime details. **Read this section before the rest of the document.** Anywhere
-the legacy guide conflicts with the notes here, the hardening notes win.
+runtime details, and the subsequent SBIR Phase II code-remediation loop (27 / 27
+findings dispositioned) layered on additional security controls. **Read this section
+before the rest of the document.** Anywhere the legacy guide conflicts with the
+notes here, the hardening notes win.
 
 ### What changed
 
@@ -81,6 +89,45 @@ docker run -d --name aegis-frontend \
 
 The operator enters the API key via the Settings page — it is stored in
 `localStorage` only, never baked into the bundle, never written to env vars.
+
+### ML model training (CICIDS2017)
+
+The 5-engine ensemble is trained offline against the CICIDS2017 corpus and the
+resulting artifacts (`anomaly_detector.joblib`, `threat_classifier.joblib`,
+`payload_analyzer.pt`, scalers, class index, model manifest) are written to the
+`model_cache` named volume mounted at `/var/lib/aegis/models`. The backend
+lifespan handler eager-loads them and fail-closes `/readyz` if any artifact or
+the Ed25519 manifest signature is missing/invalid.
+
+```bash
+# 1. Stage the eight CICIDS2017 CSVs into the backend container
+#    (source: https://www.unb.ca/cic/datasets/ids-2017.html — MachineLearningCVE/)
+docker cp MachineLearningCVE/. aegis-backend:/tmp/cicids/
+
+# 2. Merge + class-balance (caps BENIGN at 25k, keeps all attack rows)
+docker exec aegis-backend python /app/_merge_cicids.py
+# → writes /var/lib/aegis/models/_cicids2017_merged.csv
+
+# 3. Train the ensemble (Isolation Forest + Autoencoder + XGBoost + CNN-BiLSTM)
+docker exec aegis-backend python -m ml.train_models \
+    --data-dir /tmp/cicids \
+    --output-dir /var/lib/aegis/models \
+    --max-rows 60000
+
+# 4. Evaluate (confusion matrix, per-class P/R/F1, ROC-AUC)
+docker exec aegis-backend python /app/_eval_classifier.py
+
+# 5. Sign the model manifest and restart so lifespan picks up new weights
+docker exec aegis-backend python -m backend.llm.manifest --sign \
+    /var/lib/aegis/models/model_manifest.json \
+    --key /run/secrets/llm_manifest_signing_key
+docker compose restart backend
+curl http://localhost:8000/readyz   # expect {"status":"ready", ...}
+```
+
+Resumable training (`scripts/_train_resume.py`) picks up from checkpoints in the
+model_cache volume, so killing the container mid-epoch is safe. `TRAIN_MAX_ROWS`
+and `LOG_LEVEL` environment variables are honoured for constrained dev hosts.
 
 ### Supply-chain & audit validation (gate 22 / 25)
 
@@ -748,11 +795,9 @@ wsl --install --distribution Ubuntu-22.04
 
 ## Next Steps
 
-After successful build & validation:
+Phase 1 \u2192 Phase 4 are complete and the SBIR Phase II code-remediation loop has
+closed all 5 Critical / 13 High / 10 Medium findings (see
+[FINAL_CERTIFICATION.md](FINAL_CERTIFICATION.md)). Remaining work:
 
-1. **Run integration tests** (Phase 1 complete)
-2. **Benchmark GPU vs CPU** (document baseline)
-3. **Prepare datasets for Phase 2** (CICIDS2017, UNSW-NB15)
-4. **Review Phase 2 ML architecture** (models, training pipeline)
-
-See `PHASE_2_ML_GUIDE.md` for ML model specifications and training procedures.
+1. **Phase 4 extension** \u2014 mTLS + OAuth 2.0 client-cert pinning on the API boundary.
+2. **Phase 5 dashboard polish** \u2014 live flow graph, SHAP waterfall panel, signature-rule\n   editor (tracked in [PHASE_3_EXPLAINABILITY.md](PHASE_3_EXPLAINABILITY.md)).\n3. **Phase 6 STIG hardening** \u2014 DISA STIG baseline, DAST / fuzzing sweep, FIPS 140-3\n   validated crypto modules, SCAP scan integration.\n4. **Operational telemetry** \u2014 OpenTelemetry traces \u2192 SIEM, drift-monitor alerting\n   on the Z-score ensemble score channel.\n\nReference docs:\n- [PHASE_2_ML_GUIDE.md](PHASE_2_ML_GUIDE.md) \u2014 ML model specs + training procedures\n- [PHASE_3_EXPLAINABILITY.md](PHASE_3_EXPLAINABILITY.md) \u2014 SHAP + attention pipeline\n- [PHASE_4_SIGNATURES.md](PHASE_4_SIGNATURES.md) \u2014 Snort / YARA rule ingestion\n- [DEPLOYMENT.md](DEPLOYMENT.md) \u2014 production compose overlays and secrets handling\n- [PERFORMANCE_IMPACT_LEDGER.md](PERFORMANCE_IMPACT_LEDGER.md) \u2014 per-fix latency deltas
