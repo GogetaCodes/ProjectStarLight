@@ -325,8 +325,15 @@ class PacketCapture:
             if self.callback:
                 self.callback(metadata)
 
-        except Exception as e:
-            logger.warning(f"Error processing packet: {e}")
+        except AttributeError as e:
+            # Common on Wi-Fi: scapy's IPv6 / extension-header parser returns
+            # a partial layer whose `.nxt` / `.proto` is missing (ICMPv6,
+            # MLD, Hop-by-Hop options, fragmented v6). Not an error — just
+            # a packet we can’t classify. Drop silently at debug level so
+            # production logs stay clean.
+            logger.debug("Skipping unparseable packet (%s): %s", type(e).__name__, e)
+        except Exception as e:  # noqa: BLE001 — scapy raises a zoo of types
+            logger.debug("Error processing packet: %s", e)
 
     def _extract_metadata(self, packet) -> PacketMetadata:
         """Extract full OSI layer metadata from packet."""
@@ -339,22 +346,24 @@ class PacketCapture:
             metadata.dst_mac = eth.dst
             metadata.ether_type = eth.type
 
-        # Layer 3: IP
+        # Layer 3: IP — use getattr so malformed / truncated layers do not
+        # crash metadata extraction (scapy IPv6 extension headers are the
+        # usual offender: `.nxt` can be absent on partial parses).
         if IP in packet:
             ip = packet[IP]
-            metadata.src_ip = ip.src
-            metadata.dst_ip = ip.dst
+            metadata.src_ip = getattr(ip, "src", "")
+            metadata.dst_ip = getattr(ip, "dst", "")
             metadata.ip_version = 4
-            metadata.protocol = ip.proto
-            metadata.ttl = ip.ttl
-            metadata.flags = str(ip.flags)
+            metadata.protocol = getattr(ip, "proto", 0)
+            metadata.ttl = getattr(ip, "ttl", 0)
+            metadata.flags = str(getattr(ip, "flags", ""))
 
         if IPv6 in packet:
             ipv6 = packet[IPv6]
-            metadata.src_ip = ipv6.src
-            metadata.dst_ip = ipv6.dst
+            metadata.src_ip = getattr(ipv6, "src", "")
+            metadata.dst_ip = getattr(ipv6, "dst", "")
             metadata.ip_version = 6
-            metadata.protocol = ipv6.nxt
+            metadata.protocol = getattr(ipv6, "nxt", 0)
 
         # Layer 4: Transport
         if TCP in packet:

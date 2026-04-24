@@ -12,6 +12,7 @@ import {
   Boxes,
   Globe,
   FlaskConical,
+  KeyRound,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -34,6 +35,30 @@ interface LayoutProps {
 
 const Layout: React.FC<LayoutProps> = ({ children, health }) => {
   const location = useLocation();
+
+  // Global API-key banner.
+  // BF2 / PF-4: the operator supplies the key via the Settings page and it
+  // lives in localStorage only (never shipped in the bundle). Without it
+  // every backend call comes back as a cryptic 401 "Missing X-API-Key
+  // header". Surface the missing-key state once, globally, with a direct
+  // CTA to Settings so the operator sees the fix instead of guessing.
+  const [hasApiKey, setHasApiKey] = React.useState<boolean>(
+    () => !!localStorage.getItem('apiKey')
+  );
+  React.useEffect(() => {
+    const refresh = () => setHasApiKey(!!localStorage.getItem('apiKey'));
+    // `storage` fires on changes from OTHER tabs; the custom
+    // `aegis:apikey-changed` event is dispatched from SettingsPage on save
+    // so the banner updates instantly in the same tab too.
+    window.addEventListener('storage', refresh);
+    window.addEventListener('aegis:apikey-changed', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('aegis:apikey-changed', refresh);
+    };
+  }, []);
+
+  const onSettingsPage = location.pathname.startsWith('/settings');
 
   return (
     <div className="flex h-screen bg-slate-950 text-slate-200 overflow-hidden">
@@ -89,7 +114,31 @@ const Layout: React.FC<LayoutProps> = ({ children, health }) => {
 
       {/* Main content */}
       <main className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-[1600px] mx-auto">{children}</div>
+        <div className="p-6 max-w-[1600px] mx-auto space-y-4">
+          {!hasApiKey && !onSettingsPage && (
+            <div
+              role="alert"
+              className="flex items-center gap-3 bg-amber-500/10 border border-amber-500/30 rounded-lg px-4 py-3 text-sm"
+            >
+              <KeyRound className="w-4 h-4 text-amber-400 flex-shrink-0" />
+              <div className="flex-1 text-amber-200">
+                <span className="font-medium">API key not configured.</span>{' '}
+                Backend requests will be rejected with
+                <code className="mx-1 px-1 py-0.5 bg-amber-500/10 rounded text-amber-300">
+                  401 Missing X-API-Key header
+                </code>
+                until you set it.
+              </div>
+              <NavLink
+                to="/settings"
+                className="px-3 py-1.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-100 text-xs font-medium hover:bg-amber-500/30"
+              >
+                Open Settings
+              </NavLink>
+            </div>
+          )}
+          {children}
+        </div>
       </main>
     </div>
   );

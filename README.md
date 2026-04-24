@@ -33,6 +33,10 @@ Claims in earlier documentation about trained models, published F1 scores, and
 | Per-principal API keys + Redis rate limiter | ✅ Operational | BF6 |
 | Vite 5 / React 18 frontend (nginx-unprivileged, CSP/HSTS) | ✅ Scaffolded | BF8 headers confirmed |
 | CICIDS2017 training data | ✅ Present | 8 CSVs in `MachineLearningCVE/` (~400 MB) |
+| UNSW-NB15 training data | ✅ Present | Pre-split train/test CSVs in `G:/aegis-data/datasets/unsw-nb15/` |
+| Operator-in-the-loop labeling | ✅ Code complete | `POST /api/v1/ml/training-data` persists to `labeled_flows.jsonl`; merged into the next training run with an operator-trust weight multiplier |
+| LLM-assisted classification suggestion | ✅ Code complete | `POST /api/v1/ml/classify-suggest` — ML ensemble + SHAP + `NarrativeGenerator` → suggested label, action, explanation, draft iptables/Suricata rule |
+| Flow Scoring UI (React) | ✅ Wired | AI-suggest button, plain-terms 5-tier trust picker, 5 s auto-refresh of ML verdicts |
 
 ### What does NOT yet exist
 
@@ -226,21 +230,42 @@ curl http://localhost:8000/readyz
 
 ### Training the Models
 
-CICIDS2017 CSVs are in `MachineLearningCVE/`. Run the training pipeline inside the
-backend container so it has GPU and dependency access:
+Two-stage supervised training: Stage 1 on CICIDS2017, Stage 2 fine-tune on
+UNSW-NB15. Stage 2 uses balanced per-class sample weights + tuned XGBoost
+hyperparameters (`max_depth=10`, `learning_rate=0.05`, `min_child_weight=2`,
+`subsample=0.85`, `colsample_bytree=0.85`, `reg_lambda=1.5`, 1200 rounds /
+75-round early-stopping patience) to address the minority-class collapse
+seen on a uniform run.
+
+Any operator-labeled flows persisted to `$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl`
+whose `feature_vector` length matches the current training dimensionality are
+merged in automatically, with the 1–5 plain-terms trust tier translated to a
+1.0×–10.0× per-sample weight multiplier on top of the balanced class weight.
+See [`_merge_operator_labeled_rows`](backend/ml/training_pipeline.py).
 
 ```bash
-docker compose run --rm backend python backend/ml/train_models.py \
-  --dataset-dir MachineLearningCVE/ \
-  --output-dir backend/ml/models/
+# Container path:
+docker exec -it aegis-backend python -m ml.train_models \
+  --dataset combined \
+  --cic-dir /data/cicids2017 \
+  --unsw-dir /data/unsw-nb15 \
+  --output-dir /var/lib/aegis/models
+
+# Host path (Windows drive layout):
+python -m backend.ml.train_models \
+  --dataset combined \
+  --cic-dir  "G:/aegis-data/datasets/cicids2017" \
+  --unsw-dir "G:/aegis-data/datasets/unsw-nb15" \
+  --output-dir "G:/aegis-data/models"
 ```
 
-This loads and cleans all 8 CSV files (~2.8M flows raw), drops Inf/NaN, balances
-classes, trains the XGBoost classifier and Isolation Forest + Autoencoder anomaly
-detector on GPU, persists artifacts with HMAC-SHA256 integrity files, and prints
-per-class precision/recall/F1 on the 20% held-out test split.
+The pipeline loads and cleans both datasets, drops Inf/NaN, applies balanced +
+operator-trust sample weighting, trains the XGBoost classifier and
+Isolation Forest + Autoencoder anomaly detector on GPU, persists artifacts
+with HMAC-SHA256 integrity files, and prints per-class precision/recall/F1
+on the held-out test split plus the Stage-2 UNSW held-out set.
 
-Expected wall time: ~15 minutes on RTX 2070 Super.
+Expected wall time: ~15 minutes on RTX 2070 Super for combined mode.
 
 After training completes, restart the stack — `/readyz` will return 200.
 Commit the per-class F1 table output to `docs/ml/training_results.md`.
@@ -248,6 +273,33 @@ Commit the per-class F1 table output to `docs/ml/training_results.md`.
 **Do not reference the ML accuracy tables that appeared in earlier drafts of this
 README. Those numbers were pre-populated and were never produced by an actual
 training run. Any performance claim must be backed by a committed training log.**
+
+### Operator-in-the-Loop Labeling
+
+The Flow Scoring page (`frontend/src/pages/FlowScoringPage.tsx`) lets an
+analyst:
+
+1. **Ask the AI assistant** — clicks *Suggest label & rule* and receives
+   `{suggested_label, suggested_action, explanation, alternative_labels,
+   suggested_rule {iptables, suricata, summary}}` from
+   [`POST /api/v1/ml/classify-suggest`](backend/api/ml_routes.py). The
+   backend runs the ML ensemble, pulls SHAP-top features from the
+   `ExplainabilityEngine`, and calls `NarrativeGenerator` (Ollama with
+   deterministic template fallback). The LLM may escalate the action but
+   never downgrade it.
+2. **Pick a trust tier** — a plain-language 5-tier picker (*Unsure /
+   Probably / Confident / Very sure / Definitely*) maps to the backend
+   `operator_weight` field (1–5). At training time this becomes a
+   1.0×–10.0× multiplier on the balanced class weight so human-verified
+   rows dominate the minority classes.
+3. **Submit** — [`POST /api/v1/ml/training-data`](backend/api/ml_routes.py)
+   appends `{flow, operator_label, confidence, operator_weight, notes,
+   feature_vector}` to `labeled_flows.jsonl`. The next training run
+   consumes it.
+
+The Flow Scoring page auto-refreshes every 5 s so real-time ML/DL verdicts
+appear without a manual reload (pauses while a scoring/suggestion/
+submission action is in flight).
 
 ### Running Tests
 

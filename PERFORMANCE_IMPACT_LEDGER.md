@@ -30,6 +30,10 @@
 | FW-003 | TCP state machine | +0.01ms/packet (flag parsing) | +~48 bytes per flow (state fields) | Neutral |
 | FW-004 | Payload protocol detection | +0.05ms/packet (byte comparison) | Neutral | Neutral |
 | FW-007 | Signature time budget | -Xms (caps worst case at 10ms) | Neutral | **Improves** tail latency |
+| OIL-001 | Operator-label JSONL merge at training (BF9) | +O(N_ops × D) one-time at training start; 0 ms at inference | +~200 B per operator row in RAM during fit | Neutral at runtime |
+| OIL-002 | Balanced `sample_weight` + tuned Stage 2 hparams (max_depth 8→10, 500→1200 rounds, lr 0.1→0.05) | Training wall time +~35% on UNSW (est.); 0 ms at inference | Neutral on deployed model size | Neutral |
+| OIL-003 | `POST /api/v1/ml/classify-suggest` (BF9) | One-shot = ensemble score (~50 ms) + optional SHAP (~5 ms) + LLM narrative (Ollama 300–800 ms typical, template <1 ms fallback) | +~1 KB response payload | Bounded by LLM timeout (`LLM_NARRATIVE_TIMEOUT_SECONDS`, default 30 s); falls back to template on any fault |
+| OIL-004 | Flow Scoring UI auto-refresh every 5 s | +1 `GET /api/v1/flows` + 1 `GET /training-data/stats` per 5 s per open tab | Neutral | Rate-limiter aware; pauses during in-flight operator actions |
 
 ## Aggregate Impact
 

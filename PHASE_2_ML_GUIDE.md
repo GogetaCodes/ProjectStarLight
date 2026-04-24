@@ -196,13 +196,32 @@ features = {
 
 **Datasets:**
 ```
-CICIDS2017:      ~2.8M flows, 80+ attacks
-UNSW-NB15:       ~2.5M flows, 9 attack types
-CSE-CIC-IDS2018: ~14M flows, 14 attack types
+CICIDS2017:      ~2.8M flows, 80+ attacks    (Stage 1 primary)
+UNSW-NB15:       ~2.5M flows, 10 attack_cat  (Stage 2 fine-tune)
+CSE-CIC-IDS2018: ~14M flows, 14 attack types (future)
 Combined:        ~7.3M flows (after deduplication)
 ```
 
-**Training procedure:**
+**Two-stage training** (`python -m ml.train_models --dataset combined`):
+
+* **Stage 1 (CICIDS2017)** — balanced class weights, default XGBoost hparams
+  (max_depth=8, learning_rate=0.1, 500 rounds / 50-round patience).
+* **Stage 2 (UNSW-NB15 fine-tune)** — balanced class weights PLUS operator
+  trust multipliers, with tuned hparams for the richer 190+ dim one-hot
+  feature space:
+  `max_depth=10`, `learning_rate=0.05`, `min_child_weight=2`,
+  `subsample=0.85`, `colsample_bytree=0.85`, `reg_lambda=1.5`, `gamma=0.1`,
+  1200 rounds / 75-round early-stopping patience.
+  This addresses the minority-class collapse (`Worms`, `Shellcode`,
+  `Analysis`, `Backdoor`) observed on a uniform-weight run.
+
+**Operator-labeled rows** (`$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl`)
+are merged into BOTH stages when their `feature_vector` length matches the
+current training dimensionality. The 1–5 `operator_weight` tier is
+translated to a 1.0× – 10.0× per-sample multiplier that stacks onto the
+balanced class weight.
+
+**Training procedure (legacy single-stage example retained for reference):**
 
 ```python
 # 1. Data preparation
