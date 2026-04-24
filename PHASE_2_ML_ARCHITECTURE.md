@@ -374,9 +374,23 @@ def extract_threat_features(flow: NetworkFlow) -> np.ndarray:
 
 | Dataset | Size | Classes | Source | Usage |
 |---------|------|---------|--------|-------|
-| CICIDS2017 | 2.8M flows | 8 classes | [CIC @ UNB](https://www.unb.ca/cic/datasets/ids-2017.html) | Primary training |
-| UNSW-NB15 | 2.5M flows | 9 classes | [UNSW Sydney](https://www.unsw.adfa.edu.au/unsw-canberra/academic-schools/school-engineering-and-it/australian-centre-cyber-security-accs/datasets/unsw-nb15-dataset) | Validation |
-| CSE-CIC-IDS2018 | 11M flows | 8 classes | [CIC Datasets](https://www.unb.ca/cic/datasets/ids-2018.html) | Fine-tuning |
+| CICIDS2017 | 2.8M flows | 8 classes | [CIC @ UNB](https://www.unb.ca/cic/datasets/ids-2017.html) | Stage 1 training |
+| UNSW-NB15 | 2.5M flows | 10 `attack_cat` | [UNSW Sydney](https://www.unsw.adfa.edu.au/unsw-canberra/academic-schools/school-engineering-and-it/australian-centre-cyber-security-accs/datasets/unsw-nb15-dataset) | Stage 2 fine-tune |
+| CSE-CIC-IDS2018 | 11M flows | 8 classes | [CIC Datasets](https://www.unb.ca/cic/datasets/ids-2018.html) | Future fine-tuning |
+| Operator labels | dynamic | UI-supplied | `POST /api/v1/ml/training-data` → `labeled_flows.jsonl` | Both stages (weight-merged) |
+
+**Two-stage supervised workflow** (`ml.training_pipeline`):
+
+* Stage 1 fits the XGBoost classifier on CICIDS2017 with balanced per-class
+  `sample_weight`.
+* Stage 2 fine-tunes on UNSW-NB15 with balanced weights + tuned hparams
+  (`max_depth=10`, `lr=0.05`, `min_child_weight=2`, `subsample=0.85`,
+  `colsample_bytree=0.85`, `reg_lambda=1.5`, 1200 rounds / 75-round patience)
+  to rescue minority classes.
+* Both stages merge operator-labeled rows via
+  `_merge_operator_labeled_rows()`; the 1–5 `operator_weight` trust tier is
+  converted to a 1.0× – 10.0× per-sample multiplier on top of the balanced
+  class weight so human-verified samples dominate small classes.
 
 **Class Mapping:**
 

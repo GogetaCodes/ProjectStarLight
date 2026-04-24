@@ -1,8 +1,10 @@
 # Phase 3: ML Explainability & LLM Integration
 
-**Status:** Code complete — SHAP, attention maps, and LLM narrative scaffold are implemented.
-**LLM state:** Template-fallback only. Ollama not connected. Latency KPIs not yet met.
-**Date:** 2026-04-16
+**Status:** Code complete — SHAP, attention maps, LLM narrative generator, and
+LLM-assisted classification suggestion are implemented.
+**LLM state:** Ollama-backed with deterministic template fallback
+(`backend/llm/narrative_generator.py`). Default model `gemma4:e4b`.
+**Date:** 2026-04-23 (updated)
 **Components:** 7 files created/modified, 1,200+ lines of code
 
 ---
@@ -14,9 +16,10 @@ Phase 3 adds explainability capabilities to Phase 2's ML threat detection engine
 1. **SHAP TreeExplainer** - Explains threat classifier predictions (per-feature importance)
 2. **Attention Heatmap Visualization** - Shows which bytes triggered malicious payload detection
 3. **Behavioral Risk Breakdown** - Exposes underlying risk factors from network graph analysis
-4. **LLM Narrative Generation** - Framework for local LLM integration to generate human-readable threat summaries
-5. **React Dashboard Components** - Interactive explainability visualization in the frontend
-6. **Database Caching** - Efficient storage and retrieval of explanation data
+4. **LLM Narrative Generation** - Ollama-backed narratives with deterministic template fallback, JSON-schema enforced (`backend/llm/contracts.py`)
+5. **LLM-Assisted Classification Suggestion** - `POST /api/v1/ml/classify-suggest` combines ML ensemble + SHAP + `NarrativeGenerator` to propose label, action, explanation, and draft firewall rule
+6. **React Dashboard Components** - Flow Scoring page with AI-suggest button, plain-terms operator-trust picker, and 5 s auto-refresh of ML verdicts
+7. **Database Caching** - Efficient storage and retrieval of explanation data
 
 ---
 
@@ -67,6 +70,11 @@ explanation = engine.explain_flow_threat(
 | `/api/v1/explain/feature-importance` | GET | Global feature importance for threat classifier |
 | `/api/v1/explain/interactive-shap` | POST | Compute SHAP values for custom feature set |
 | `/api/v1/explain/health` | GET | Check explainability engine status |
+| `/api/v1/llm/narrative` | POST | Generate schema-valid LLM narrative for one flow (Ollama + template fallback) |
+| `/api/v1/llm/status` | GET | Report LLM backend config + manifest verification state |
+| `/api/v1/ml/classify-suggest` | POST | One-shot: ML score + SHAP features + LLM explanation + draft firewall rule for the Flow Scoring UI |
+| `/api/v1/ml/training-data` | POST | Persist an operator-labeled flow (with `operator_weight` 1\u20135 trust tier) to the training dataset |
+| `/api/v1/ml/training-data/stats` | GET | Label-distribution summary for the persisted training dataset |
 
 **Example POST to `/api/v1/explain/batch`:**
 ```bash

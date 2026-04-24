@@ -65,6 +65,23 @@ The weighted ensemble reduces the false-positive rate while maintaining >95% det
 - Attack categories: DoS, DDoS, Brute Force, Web Attack, Infiltration, Port Scan, Botnet
 - Benign baseline from normal enterprise operations
 
+**Stage 2 fine-tune:** UNSW-NB15 (pre-split train/test CSVs)
+- 10-way `attack_cat` coverage (Analysis, Backdoor, DoS, Exploits, Fuzzers,
+  Generic, Normal, Reconnaissance, Shellcode, Worms)
+- One-hot categorical encoding over `proto`, `service`, `state`
+- Stage 2 uses balanced per-class sample weights + tuned XGBoost hparams
+  (`max_depth=10`, `learning_rate=0.05`, `min_child_weight=2`, `subsample=0.85`,
+  `colsample_bytree=0.85`, `reg_lambda=1.5`, 1200 rounds / 75-round patience)
+  to address the minority-class collapse observed on a uniform-weight run
+  (baseline val-F1 ~0.59 on `attack_cat`).
+
+**Operator-in-the-loop merge:** Both stages consume any rows in
+`$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl` whose `feature_vector`
+length matches the current training dimensionality. The submission’s 1–5
+`operator_weight` tier is translated to a 1.0×–10.0× per-sample multiplier
+stacked on the balanced class weight — see
+`ModelTrainingPipeline._merge_operator_labeled_rows`.
+
 **Augmentation Strategy:**
 - SMOTE for minority class oversampling (C2, Exfiltration underrepresented)
 - Stratified k-fold (k=5) for validation
@@ -171,7 +188,17 @@ Each prediction includes per-feature SHAP values enabling:
 
 ### 6.2 Human-in-the-Loop
 - Predictions with confidence < 0.6 → UNKNOWN classification → analyst review queue
-- Analyst-corrected labels fed into online learning pipeline
+- Analyst-corrected labels fed into the offline retraining pipeline via
+  `POST /api/v1/ml/training-data` — persisted to
+  `$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl`
+- Submissions carry an `operator_weight` tier (1–5: Unsure → Definitely)
+  surfaced to the analyst as a plain-language picker. At training time
+  the tier becomes a 1.0×–10.0× multiplier on the balanced class weight
+  so human-verified rows dominate the minority classes that hurt macro-F1.
+- `POST /api/v1/ml/classify-suggest` runs the ML ensemble + SHAP features
+  through `NarrativeGenerator` (Ollama, template fallback) to return a
+  suggested label, action, explanation, and draft iptables/Suricata rule.
+  The LLM may escalate the action; it cannot downgrade it.
 - Minimum 100 reviewed samples before retraining trigger
 
 ### 6.3 Model Versioning

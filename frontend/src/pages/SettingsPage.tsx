@@ -22,6 +22,10 @@ const SettingsPage: React.FC = () => {
 
   const handleSaveKey = () => {
     localStorage.setItem('apiKey', apiKey);
+    // Notify same-tab listeners (Layout banner, etc.) that the key changed.
+    // `storage` events only fire cross-tab, so we dispatch a custom event
+    // for in-tab reactivity.
+    window.dispatchEvent(new Event('aegis:apikey-changed'));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
