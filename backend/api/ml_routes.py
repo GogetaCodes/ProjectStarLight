@@ -694,7 +694,10 @@ async def classify_suggest(
     try:
         gen = _llm_routes._get_generator()
         ctx = build_threat_context(score.get("flow_key", "unknown"), explain_payload)
-        narrative = gen.generate(ctx)
+        # REM-011: async transport keeps the event loop responsive while
+        # Ollama generates (was blocking the loop for up to 30s on slow
+        # CPU-only deployments).
+        narrative = await gen.generate_async(ctx)
         summary = narrative.summary
         severity = narrative.severity
         mitre = list(narrative.mitre_techniques)
@@ -1038,7 +1041,7 @@ async def propose_class(
                         "mean_anomaly_score": mean_anom,
                     },
                 )
-                narrative = gen.generate(ctx)
+                narrative = await gen.generate_async(ctx)
                 rationale = narrative.summary
                 backend_name = gen.last_backend or "template"
             except Exception as exc:  # noqa: BLE001

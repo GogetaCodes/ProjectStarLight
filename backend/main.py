@@ -63,6 +63,13 @@ signature_engine = SignatureEngine()
 # Initialize the adaptive response engine for decision-making
 response_engine = AdaptiveResponseEngine()
 
+# REM-003: enforcement driver. Default ``monitor_only`` is built eagerly
+# so non-Linux dev hosts do not import pyroute2; the inline driver is
+# only constructed if ENFORCEMENT_MODE=inline at boot.
+from enforcement import build_enforcer_from_settings  # noqa: E402
+from config import settings as _aegis_settings  # noqa: E402
+enforcer = build_enforcer_from_settings(_aegis_settings)
+
 # Will be populated when models are loaded
 _models_loaded = False
 

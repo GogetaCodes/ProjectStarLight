@@ -13,6 +13,13 @@ redis==5.0.1
 # Time-series DB
 influxdb-client==1.18.0
 
+# Enforcement (REM-003) — Linux netlink client for inline iptables driver.
+# Pure-Python netlink, no subprocess (clean Bandit B404/B603). Has no
+# working backend on Windows / macOS dev hosts; the iptables.py module
+# imports it lazily so the rest of the stack still runs there.
+# Marker keeps `pip install` clean on cross-platform CI runners.
+pyroute2==0.7.12; sys_platform == "linux"
+
 # Machine Learning (Phase 2+)
 # NOTE: torch/torchvision/torchaudio are installed separately in Dockerfile.backend
 # from the CUDA 12.1 wheel index so they run on the NVIDIA GPU. Do not re-list

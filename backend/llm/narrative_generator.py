@@ -172,6 +172,11 @@ class NarrativeGenerator:
             else os.environ.get("LLM_NARRATIVE_TIMEOUT_SECONDS", "30")
         )
         self._http: Optional[httpx.Client] = None
+        # REM-011: async transport. The sync ``_http`` client stays for
+        # the worker / CLI paths; FastAPI handlers should call
+        # :meth:`generate_async` so the event loop is not blocked for the
+        # full ``timeout_seconds`` budget when Ollama is slow or down.
+        self._ahttp: Optional[httpx.AsyncClient] = None
         self.last_latency_ms: Optional[float] = None
         self.last_backend: Optional[str] = None
 
@@ -187,12 +192,31 @@ class NarrativeGenerator:
             )
         return self._http
 
+    def _aclient(self) -> httpx.AsyncClient:
+        # Lazily constructed inside an async call so it binds to the
+        # running event loop (httpx.AsyncClient must be awaited on the
+        # same loop it was created on).
+        if self._ahttp is None:
+            self._ahttp = httpx.AsyncClient(
+                base_url=self.ollama_url,
+                timeout=httpx.Timeout(self.timeout_seconds),
+            )
+        return self._ahttp
+
     def close(self) -> None:
         if self._http is not None:
             try:
                 self._http.close()
             finally:
                 self._http = None
+
+    async def aclose(self) -> None:
+        """Async counterpart to :meth:`close`. Safe to call multiple times."""
+        if self._ahttp is not None:
+            try:
+                await self._ahttp.aclose()
+            finally:
+                self._ahttp = None
 
     # --------------------------------------------------------------
     # Public API
@@ -204,6 +228,10 @@ class NarrativeGenerator:
         Never raises for transport / LLM faults — those fall back to
         the deterministic template path. Raises ``TypeError`` only when
         ``ctx`` is the wrong type (programmer error).
+
+        FastAPI handlers should prefer :meth:`generate_async` to avoid
+        blocking the event loop for up to ``timeout_seconds`` when
+        Ollama is slow or unreachable (REM-011).
         """
         if not isinstance(ctx, ThreatContext):
             raise TypeError("generate() requires a ThreatContext")
@@ -211,6 +239,29 @@ class NarrativeGenerator:
         start = time.perf_counter()
         try:
             response = self._generate_via_ollama(ctx)
+            self.last_backend = "ollama"
+            return response
+        except Exception as exc:  # noqa: BLE001 — deliberately broad
+            logger.warning("llm_narrative_fallback reason=%s", type(exc).__name__)
+            self.last_backend = "template"
+            return _template_narrative(ctx)
+        finally:
+            self.last_latency_ms = (time.perf_counter() - start) * 1000.0
+
+    async def generate_async(self, ctx: ThreatContext) -> NarrativeResponse:
+        """Async counterpart to :meth:`generate` (REM-011).
+
+        Identical contract to :meth:`generate`: never raises for
+        transport / LLM faults; only ``TypeError`` for programmer error.
+        Uses :class:`httpx.AsyncClient` so the FastAPI event loop is not
+        blocked while the LLM is generating.
+        """
+        if not isinstance(ctx, ThreatContext):
+            raise TypeError("generate_async() requires a ThreatContext")
+
+        start = time.perf_counter()
+        try:
+            response = await self._generate_via_ollama_async(ctx)
             self.last_backend = "ollama"
             return response
         except Exception as exc:  # noqa: BLE001 — deliberately broad
@@ -254,6 +305,39 @@ class NarrativeGenerator:
             return NarrativeResponse.model_validate(parsed)
         except ValidationError as exc:
             raise ValueError(f"ollama_response_schema_violation: {exc.errors()[:1]}") from exc
+
+    def _build_payload(self, ctx: ThreatContext) -> Dict[str, Any]:
+        return {
+            "model": self.model_name,
+            "stream": False,
+            "format": NARRATIVE_JSON_SCHEMA,
+            "options": {"temperature": 0.2, "num_predict": 256},
+            "messages": [
+                {"role": "system", "content": _SYSTEM_INSTRUCTIONS},
+                {"role": "user", "content": _build_user_prompt(ctx)},
+            ],
+        }
+
+    @staticmethod
+    def _parse_response(body: Dict[str, Any]) -> NarrativeResponse:
+        message = body.get("message") or {}
+        content = message.get("content")
+        if not isinstance(content, str) or not content:
+            raise ValueError("ollama_response_missing_content")
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError as exc:  # pragma: no cover — schema forbids
+            raise ValueError("ollama_response_not_json") from exc
+        try:
+            return NarrativeResponse.model_validate(parsed)
+        except ValidationError as exc:
+            raise ValueError(f"ollama_response_schema_violation: {exc.errors()[:1]}") from exc
+
+    async def _generate_via_ollama_async(self, ctx: ThreatContext) -> NarrativeResponse:
+        payload = self._build_payload(ctx)
+        resp = await self._aclient().post("/api/chat", json=payload)
+        resp.raise_for_status()
+        return self._parse_response(resp.json())
 
 
 __all__ = ["NarrativeGenerator"]

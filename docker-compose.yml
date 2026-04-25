@@ -107,6 +107,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    image: aegis-backend:latest
     restart: unless-stopped
     container_name: aegis-backend
     environment:
@@ -189,6 +190,13 @@ services:
       start_period: 90s
     networks: [aegis-net]
     security_opt: ["no-new-privileges:true"]
+    # REM-003: enforcement layer needs CAP_NET_ADMIN to manage netfilter
+    # rules via pyroute2 when ENFORCEMENT_MODE=inline. The default mode
+    # is monitor_only (logs decisions, never touches the kernel), so this
+    # capability is unused on a fresh deployment — but is required before
+    # an operator can promote to inline without rebuilding the image.
+    cap_add:
+      - NET_ADMIN
 
   # ── ML Inference Worker (Master Prompt FIX 5) ────────────────────────
   # Redis Streams consumer that drives the ML inference pipeline. Without
@@ -197,9 +205,9 @@ services:
   # nothing scores them, so the Traffic Monitor tries to score lazily on
   # every page load and times out.
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
+    # Reuses the image built by the `backend` service (same Dockerfile.backend).
+    # Declaring `build:` here too would make `docker compose build` produce
+    # the same image twice. Image tag below is what `backend` stamps.
     image: aegis-backend:latest
     restart: unless-stopped
     container_name: aegis-worker
@@ -250,11 +258,20 @@ services:
       start_period: 30s
     networks: [aegis-net]
     security_opt: ["no-new-privileges:true"]
+    # REM-003: the worker is the canonical site of decide()+enforce() per
+    # scored flow. Inline mode therefore needs CAP_NET_ADMIN here too;
+    # monitor_only and syslog modes don't require it but we add it
+    # unconditionally so the operator can flip ENFORCEMENT_MODE without a
+    # compose redeploy. security_opt: no-new-privileges still prevents
+    # privilege escalation beyond NET_ADMIN.
+    cap_add:
+      - NET_ADMIN
 
   capture-service:
     build:
       context: .
       dockerfile: Dockerfile.capture
+    image: aegis-capture:latest
     restart: unless-stopped
     container_name: aegis-capture
     # NOTE: On Docker Desktop (Windows/macOS), bridge-mode capture only sees
@@ -292,6 +309,7 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE: ${VITE_API_BASE-}
+    image: aegis-frontend:latest
     restart: unless-stopped
     container_name: aegis-frontend
     ports:

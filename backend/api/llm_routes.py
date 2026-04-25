@@ -69,7 +69,9 @@ async def generate_narrative(
     """Generate a schema-valid LLM narrative for a single flow."""
     gen = _get_generator()
     ctx = build_threat_context(request.flow_key, request.explainability)
-    result = gen.generate(ctx)
+    # REM-011: use the async transport so the FastAPI event loop is not
+    # blocked for the full ``timeout_seconds`` budget when Ollama is slow.
+    result = await gen.generate_async(ctx)
     return NarrativeAPIResponse(
         flow_key=ctx.flow_key,
         summary=result.summary,
