@@ -108,7 +108,7 @@ Network Flow
      │   - Autoencoder (accurate)
      │   → Score: 0.0-1.0
      │
-     ├─→ [Threat Classifier]        (50 features)
+     ├─→ [Threat Classifier]        (46 canonical features)
      │   - XGBoost multi-class
      │   - 10 threat categories
      │   → Label: RECONNAISSANCE, DoS, C2, etc.
@@ -494,7 +494,7 @@ Flow Tracker & Metadata Extraction
 Redis Stream: capture:flows
         ↓
 Backend Consumer (Phase 2)
-        ├→ Extract 50 features
+        ├→ Extract 46 canonical features
         ├→ ML Model Manager
         │  ├→ Anomaly Detector
         │  ├→ Threat Classifier

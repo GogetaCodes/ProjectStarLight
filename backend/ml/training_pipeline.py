@@ -18,9 +18,138 @@ import torch
 from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
 from .payload_analyzer import PayloadAnalysisEngine
+from .contracts import FEATURE_NAMES, NUM_FEATURES
 from config import gpu_manager
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# CICIDS2017 -> canonical FEATURE_NAMES projection (Master Prompt FIX 4).
+# Training MUST emit the same NUM_FEATURES-dim vector the live extractor in
+# backend.ml.model_manager produces, otherwise the schema guard will reject
+# the artifact at load time. Keys are canonical feature names; values are
+# pandas expressions evaluated against a cleaned CICIDS2017 DataFrame.
+# Column names include the leading-space quirks of the original CSVs; the
+# pipeline normalises them via ``df.columns.str.strip()`` before mapping.
+# ---------------------------------------------------------------------------
+def _cicids_to_canonical(df: "pd.DataFrame") -> "pd.DataFrame":
+    """Project a cleaned CICIDS2017 DataFrame onto canonical FEATURE_NAMES.
+
+    Returns a new DataFrame with exactly ``NUM_FEATURES`` columns in the
+    positional order of ``FEATURE_NAMES``. Missing source columns resolve
+    to 0 so partial CICIDS-variant CSVs still train (with a warning).
+    """
+    # Normalise column whitespace so the lookups below are deterministic.
+    df = df.rename(columns=lambda c: c.strip() if isinstance(c, str) else c)
+
+    def col(name: str) -> "pd.Series":
+        if name in df.columns:
+            return pd.to_numeric(df[name], errors='coerce').fillna(0.0)
+        logger.debug("CICIDS column missing, using 0: %s", name)
+        return pd.Series(0.0, index=df.index, dtype=np.float64)
+
+    duration = col('Flow Duration')
+    pkts_fwd = col('Total Fwd Packets')
+    pkts_rev = col('Total Backward Packets')
+    bytes_fwd = col('Total Length of Fwd Packets')
+    bytes_rev = col('Total Length of Bwd Packets')
+    packet_count = pkts_fwd + pkts_rev
+    bytes_total = bytes_fwd + bytes_rev
+    # Prevent div-by-zero while keeping the zero-signal honest.
+    safe_pkts = packet_count.where(packet_count > 0, 1.0)
+    safe_bytes = bytes_total.where(bytes_total > 0, 1.0)
+    safe_rev_p = pkts_rev.where(pkts_rev > 0, 1.0)
+    safe_dur = duration.where(duration > 0, 1.0)
+
+    syn = col('SYN Flag Count')
+    fin = col('FIN Flag Count')
+    rst = col('RST Flag Count')
+    urg = col('URG Flag Count')
+    psh = col('PSH Flag Count')
+    ack = col('ACK Flag Count')
+    # Number of distinct flag types observed (a proxy for canonical tcp_flags_count).
+    tcp_flags_count = (
+        (syn > 0).astype(np.float32)
+        + (fin > 0).astype(np.float32)
+        + (rst > 0).astype(np.float32)
+        + (urg > 0).astype(np.float32)
+        + (psh > 0).astype(np.float32)
+        + (ack > 0).astype(np.float32)
+    )
+
+    canonical: Dict[str, "pd.Series"] = {
+        "flow_duration": duration,
+        "packet_count": packet_count,
+        "avg_packet_size": col('Average Packet Size'),
+        "bytes_total": bytes_total,
+        "byte_rate": col('Flow Bytes/s'),
+        "packets_fwd": pkts_fwd,
+        "packets_rev": pkts_rev,
+        "bytes_fwd": bytes_fwd,
+        "bytes_rev": bytes_rev,
+        "fwd_rev_ratio": pkts_fwd / safe_rev_p,
+        "tcp_flags_count": tcp_flags_count,
+        "tcp_syn_count": syn,
+        "tcp_fin_count": fin,
+        "tcp_rst_count": rst,
+        # CICIDS2017 does not carry per-direction payload entropy; 0 is the
+        # honest value and matches the live extractor when payloads are
+        # unavailable.
+        "payload_entropy_fwd": pd.Series(0.0, index=df.index, dtype=np.float32),
+        "payload_entropy_rev": pd.Series(0.0, index=df.index, dtype=np.float32),
+        # Closest available proxies for per-direction payload bytes.
+        "payload_size_fwd": bytes_fwd,
+        "payload_size_rev": bytes_rev,
+        "packet_size_mean": col('Packet Length Mean'),
+        "packet_size_std": col('Packet Length Std'),
+        "packet_size_min": col('Min Packet Length'),
+        "packet_size_max": col('Max Packet Length'),
+        "inter_arrival_mean": col('Flow IAT Mean'),
+        "inter_arrival_std": col('Flow IAT Std'),
+        "packet_rate_mean": col('Flow Packets/s'),
+        # CICIDS has no rolling rate std — honest 0.
+        "packet_rate_std": pd.Series(0.0, index=df.index, dtype=np.float32),
+        # Source port is not retained in CICIDS2017 aggregates; destination
+        # port column exists but is sometimes absent from merged day CSVs.
+        # Fall through to 0 via col().
+        "src_port_well_known": pd.Series(0.0, index=df.index, dtype=np.float32),
+        "dst_port_well_known": (col('Destination Port').between(1, 1024)).astype(np.float32),
+        "src_port_ephemeral": pd.Series(0.0, index=df.index, dtype=np.float32),
+        "dst_port_ephemeral": (col('Destination Port').between(49152, 65535)).astype(np.float32),
+        "connection_established": ((syn > 0) & (ack > 0)).astype(np.float32),
+        "connection_closed": (fin > 0).astype(np.float32),
+        "connection_reset": (rst > 0).astype(np.float32),
+        "urg_flag_count": urg,
+        "psh_flag_count": psh,
+        "ack_flag_count": ack,
+        # CICIDS2017 lacks an explicit protocol column after column stripping.
+        # TCP dominates the dataset; encoding all 0 is preferable to a biased
+        # always-TCP signal.
+        "protocol_tcp": pd.Series(0.0, index=df.index, dtype=np.float32),
+        "protocol_udp": pd.Series(0.0, index=df.index, dtype=np.float32),
+        "protocol_icmp": pd.Series(0.0, index=df.index, dtype=np.float32),
+        "bytes_asymmetry": (bytes_fwd - bytes_rev).abs() / safe_bytes,
+        "packet_asymmetry": (pkts_fwd - pkts_rev).abs() / safe_pkts,
+        "idle_time_max": col('Idle Max'),
+        "active_time_mean": col('Active Mean'),
+        "idle_time_mean": col('Idle Mean'),
+        "flow_iat_mean": col('Flow IAT Mean'),
+        "flow_iat_std": col('Flow IAT Std'),
+    }
+
+    # Assemble strictly in FEATURE_NAMES order.
+    missing = [n for n in FEATURE_NAMES if n not in canonical]
+    if missing:
+        raise RuntimeError(
+            f"Canonical projection is missing features: {missing}. "
+            "Update _cicids_to_canonical() in training_pipeline.py."
+        )
+    out = pd.DataFrame({n: canonical[n] for n in FEATURE_NAMES})
+    # Replace any inf produced by division by safe_* operations.
+    out = out.replace([np.inf, -np.inf], 0.0).fillna(0.0).astype(np.float32)
+    assert out.shape[1] == NUM_FEATURES, (out.shape, NUM_FEATURES)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -182,12 +311,17 @@ class ModelTrainingPipeline:
             )
             df = df[~unknown_mask].copy()
 
-        # Now drop label columns and keep only numeric features
-        X = df.drop([label_col, 'threat_class'], axis=1, errors='ignore')
-        X = X.select_dtypes(include=[np.number]).values
+        # Project onto the canonical FEATURE_NAMES schema so training and
+        # inference share the exact same feature vector (Master Prompt FIX 4).
+        X_df = _cicids_to_canonical(df.drop(columns=[label_col, 'threat_class'],
+                                            errors='ignore'))
+        X = X_df.values
         y = df['threat_class'].values
 
-        logger.info(f"Loaded {len(X)} samples, {X.shape[1]} features")
+        logger.info(
+            "Loaded %d samples, %d canonical features (projected from %d raw cols)",
+            len(X), X.shape[1], df.shape[1] - 2,
+        )
 
         # Normalise and persist the scaler so inference uses identical transforms
         scaler = StandardScaler()

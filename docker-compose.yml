@@ -190,6 +190,67 @@ services:
     networks: [aegis-net]
     security_opt: ["no-new-privileges:true"]
 
+  # ── ML Inference Worker (Master Prompt FIX 5) ────────────────────────
+  # Redis Streams consumer that drives the ML inference pipeline. Without
+  # this service the Zero-to-Live "BEGIN LEARNING / BEGIN ANALYZING"
+  # contract is not satisfied — flows accumulate in ``capture:flows`` but
+  # nothing scores them, so the Traffic Monitor tries to score lazily on
+  # every page load and times out.
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: aegis-backend:latest
+    restart: unless-stopped
+    container_name: aegis-worker
+    command: ["python", "-u", "worker.py"]
+    environment:
+      AEGIS_ENV: ${AEGIS_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      API_KEY_FILE: /run/secrets/api_key
+      AUDIT_SIGNING_KEY_FILE: /run/secrets/audit_signing_key
+      LLM_MANIFEST_SIGNING_KEY_FILE: /run/secrets/llm_manifest_signing_key
+      DATABASE_URL: postgresql://aegis@postgres:5432/aegis
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: aegis
+      POSTGRES_DB: aegis
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      # GPU off by default for the worker — the backend holds the GPU
+      # context; workers run on CPU to avoid CUDA contention. Flip to
+      # true + add deploy.resources below if you need GPU inference.
+      GPU_ENABLED: "false"
+      MODEL_CACHE_DIR: /var/lib/aegis/models
+      AUDIT_LOG_DIR: /var/log/aegis/audit
+      WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-32}
+      WORKER_BLOCK_MS: ${WORKER_BLOCK_MS:-5000}
+    env_file:
+      - threat_intel_secrets.env
+    secrets:
+      - db_password
+      - redis_password
+      - api_key
+      - audit_signing_key
+      - llm_manifest_signing_key
+    volumes:
+      - model_cache:/var/lib/aegis/models
+      - audit_logs:/var/log/aegis/audit
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "worker.py"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks: [aegis-net]
+    security_opt: ["no-new-privileges:true"]
+
   capture-service:
     build:
       context: .

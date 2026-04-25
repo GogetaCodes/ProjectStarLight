@@ -19,11 +19,24 @@ from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
 from .payload_analyzer import PayloadAnalysisEngine
 from .behavioral_analyzer import BehavioralAnalyzer
+from .contracts import FEATURE_NAMES, NUM_FEATURES
 from signatures.engine import SignatureEngine
 from config import gpu_manager, settings
 from integrations.otx_client import get_otx_client
 
 logger = logging.getLogger(__name__)
+
+
+def _shannon_entropy(data: bytes) -> float:
+    """Shannon byte entropy in bits (0..8). Returns 0 for empty input."""
+    if not data:
+        return 0.0
+    # Histogram over 256 byte values; vectorised with numpy.
+    arr = np.frombuffer(data, dtype=np.uint8)
+    counts = np.bincount(arr, minlength=256).astype(np.float64)
+    probs = counts / counts.sum()
+    nz = probs[probs > 0]
+    return float(-(nz * np.log2(nz)).sum())
 
 
 class MLModelManager:
@@ -32,7 +45,15 @@ class MLModelManager:
     Provides unified inference interface and performance tracking.
     """
 
-    def __init__(self, models_dir: str = 'backend/ml/models'):
+    def __init__(self, models_dir: Optional[str] = None):
+        # Resolve the trained-artifact directory. Production + dev both set
+        # MODEL_CACHE_DIR (see docker-compose.yml: /var/lib/aegis/models,
+        # also the default for ml.train_models --output-dir). The legacy
+        # hard-coded 'backend/ml/models' fallback caused load failures in
+        # containers because artifacts written by the training CLI land at
+        # MODEL_CACHE_DIR, not inside the backend source tree.
+        if models_dir is None:
+            models_dir = os.environ.get("MODEL_CACHE_DIR", "/var/lib/aegis/models")
         self.models_dir = models_dir
         os.makedirs(models_dir, exist_ok=True)
 
@@ -59,10 +80,17 @@ class MLModelManager:
         self._baseline_mean: Optional[float] = None
         self._baseline_std: Optional[float] = None
         self._drift_alert_threshold = 2.0  # z-score threshold
+        self._last_drift_log_ts: float = 0.0  # rate-limits the drift warning
+        self._drift_log_interval_s = 60.0     # at most one drift warning per minute
 
         # Device info
         self.device = gpu_manager.get_device()
         logger.info(f"ML Model Manager initialized on device: {self.device}")
+
+        # One-shot error dedup flags — prevents stale-artifact mismatches
+        # from spamming hundreds of identical errors per second.
+        self._anomaly_error_logged = False
+        self._classifier_error_logged = False
 
     @staticmethod
     @contextmanager
@@ -131,6 +159,16 @@ class MLModelManager:
             self.behavioral_analyzer = BehavioralAnalyzer()
             logger.info("✓ Behavioral analyzer initialized")
 
+            # ------------------------------------------------------------------
+            # Canonical-schema guard (Master Prompt FIX 4).
+            # Disable any loaded model whose expected input width does not
+            # match NUM_FEATURES so stale artifacts (e.g. 196-col CIC+UNSW
+            # scalers) cannot flood scoring with ValueError noise. The
+            # remaining engines (behavioral, signature, payload) still run,
+            # preserving Zero-to-Live coverage until the model is retrained.
+            # ------------------------------------------------------------------
+            self._enforce_feature_schema()
+
             # Initialize Signature Engine (Phase 4)
             if settings.SIGNATURE_ENGINE_ENABLED:
                 self.signature_engine = SignatureEngine()
@@ -141,6 +179,47 @@ class MLModelManager:
         except Exception as e:
             logger.error(f"Error loading models: {e}")
             return False
+
+    def _enforce_feature_schema(self) -> None:
+        """Disable any loaded model whose feature width != NUM_FEATURES.
+
+        Prevents stale-artifact shape-mismatch errors from flooding the log
+        on every scored flow. When a mismatch is detected we log once at
+        WARN level (with retrain guidance) and set the engine handle to
+        ``None`` so the scoring pipeline skips it cleanly.
+        """
+        expected = NUM_FEATURES
+
+        # Anomaly detector: scaler.n_features_in_ is the authoritative width.
+        if self.anomaly_detector is not None:
+            got = getattr(getattr(self.anomaly_detector, 'scaler', None),
+                          'n_features_in_', None)
+            if got is not None and int(got) != expected:
+                logger.warning(
+                    "Anomaly detector disabled: artifact expects %d features but "
+                    "canonical FEATURE_NAMES is %d. Retrain with the current "
+                    "pipeline (python -m ml.train_models) to re-enable.",
+                    int(got), expected,
+                )
+                self.anomaly_detector = None
+
+        # Threat classifier: XGBoost booster exposes num_features() once trained.
+        if self.threat_classifier is not None:
+            booster = getattr(self.threat_classifier, 'model', None)
+            got = None
+            if booster is not None:
+                try:
+                    got = int(booster.num_features())
+                except Exception:  # noqa: BLE001 — older XGBoost falls through
+                    got = None
+            if got is not None and got != expected:
+                logger.warning(
+                    "Threat classifier disabled: booster expects %d features but "
+                    "canonical FEATURE_NAMES is %d. Retrain with the current "
+                    "pipeline to re-enable.",
+                    got, expected,
+                )
+                self.threat_classifier = None
 
     def score_flow(self, flow_dict: Dict) -> Dict:
         """
@@ -282,10 +361,18 @@ class MLModelManager:
                 recent_mean = float(np.mean(self._score_history[-100:]))
                 z_score = abs(recent_mean - self._baseline_mean) / self._baseline_std
                 if z_score > self._drift_alert_threshold:
-                    logger.warning(
-                        f"MODEL DRIFT DETECTED: recent_mean={recent_mean:.4f}, "
-                        f"baseline_mean={self._baseline_mean:.4f}, z={z_score:.2f}"
-                    )
+                    # Rate-limit: a drift event fires on EVERY score_flow
+                    # call once the recent window is past threshold, which
+                    # at production ingest rates (10+/sec) saturates the
+                    # logging handler and stalls the FastAPI event loop.
+                    # Log at most once per ``_drift_log_interval_s``.
+                    now = time.time()
+                    if now - self._last_drift_log_ts >= self._drift_log_interval_s:
+                        self._last_drift_log_ts = now
+                        logger.warning(
+                            f"MODEL DRIFT DETECTED: recent_mean={recent_mean:.4f}, "
+                            f"baseline_mean={self._baseline_mean:.4f}, z={z_score:.2f}"
+                        )
 
     def get_drift_status(self) -> Dict:
         """Return current drift detection status."""
@@ -310,16 +397,177 @@ class MLModelManager:
         return results
 
     def _extract_flow_features(self, flow_dict: Dict) -> np.ndarray:
-        """Extract 50-dimensional feature vector for threat classifier."""
-        # Placeholder - actual implementation in Phase 2 data pipeline
-        features = np.zeros(50, dtype=np.float32)
+        """Extract the canonical engineered feature vector for a live flow.
 
-        # Basic features (simplified version)
-        features[0] = flow_dict.get('duration', 0)
-        features[1] = flow_dict.get('packets', 0)
-        features[2] = flow_dict.get('bytes', 0) / max(flow_dict.get('packets', 1), 1)
+        Produces a ``NUM_FEATURES``-dim float32 vector whose positional order
+        matches :data:`backend.ml.contracts.FEATURE_NAMES` — the single source
+        of truth referenced by both the anomaly detector's scaler and the
+        XGBoost classifier. Any model artifact whose input width differs from
+        ``NUM_FEATURES`` is considered stale (trained on an ad-hoc pipeline
+        like the 196-column CIC+UNSW dump) and is disabled at load time.
 
-        return features
+        The function is intentionally tolerant of input-key variation because
+        ``score_flow`` is invoked from several paths (capture_service, WS
+        pusher, /api/v1/ml/score) that pre-shape their dicts slightly
+        differently. Missing numeric fields fall back to 0.
+        """
+        def _num(*keys: str, default: float = 0.0) -> float:
+            for k in keys:
+                v = flow_dict.get(k)
+                if v is not None:
+                    try:
+                        return float(v)
+                    except (TypeError, ValueError):
+                        continue
+            return default
+
+        # Core volumes / timing
+        duration = max(_num('duration', 'duration_seconds'), 0.0)
+        packets_fwd = _num('packets_sent', 'packets_fwd')
+        packets_rev = _num('packets_received', 'packets_rev')
+        if packets_fwd == 0 and packets_rev == 0:
+            # Single scalar 'packets' counter — split 50/50 as a best guess.
+            total_pkts = _num('packets', 'packet_count')
+            packets_fwd = packets_rev = total_pkts / 2.0
+        bytes_fwd = _num('bytes_sent', 'bytes_fwd')
+        bytes_rev = _num('bytes_received', 'bytes_rev')
+        if bytes_fwd == 0 and bytes_rev == 0:
+            total_b = _num('bytes', 'bytes_total')
+            bytes_fwd = bytes_rev = total_b / 2.0
+
+        packet_count = packets_fwd + packets_rev
+        bytes_total = bytes_fwd + bytes_rev
+        duration_safe = duration if duration > 1e-6 else 1e-6
+
+        # Payload bytes (may be absent — behavioural/payload path)
+        pf = flow_dict.get('payload_forward') or b''
+        pr = flow_dict.get('payload_reverse') or b''
+        if isinstance(pf, str):
+            pf = pf.encode('latin-1', errors='ignore')
+        if isinstance(pr, str):
+            pr = pr.encode('latin-1', errors='ignore')
+
+        # TCP flags: string like "S,SA,FA" or list
+        tcp_flags_raw = flow_dict.get('tcp_flags') or flow_dict.get('tcp_flags_observed') or ''
+        if isinstance(tcp_flags_raw, (list, tuple)):
+            flags_tokens = [str(t).upper() for t in tcp_flags_raw]
+        else:
+            flags_tokens = [t.strip().upper() for t in str(tcp_flags_raw).split(',') if t.strip()]
+        flags_joined = ''.join(flags_tokens)
+        tcp_syn_count = flags_joined.count('S')
+        tcp_fin_count = flags_joined.count('F')
+        tcp_rst_count = flags_joined.count('R')
+        urg_flag_count = flags_joined.count('U')
+        psh_flag_count = flags_joined.count('P')
+        ack_flag_count = flags_joined.count('A')
+
+        state = str(flow_dict.get('state', '')).upper()
+        connection_established = 1.0 if state == 'ESTABLISHED' or 'SA' in flags_tokens else 0.0
+        connection_closed = 1.0 if state == 'CLOSED' or tcp_fin_count > 0 else 0.0
+        connection_reset = 1.0 if state == 'RESET' or tcp_rst_count > 0 else 0.0
+
+        protocol = str(flow_dict.get('protocol', '')).upper()
+        protocol_tcp = 1.0 if protocol == 'TCP' else 0.0
+        protocol_udp = 1.0 if protocol == 'UDP' else 0.0
+        protocol_icmp = 1.0 if protocol == 'ICMP' else 0.0
+
+        src_port = int(_num('src_port'))
+        dst_port = int(_num('dst_port'))
+        src_port_well_known = 1.0 if 0 < src_port <= 1024 else 0.0
+        dst_port_well_known = 1.0 if 0 < dst_port <= 1024 else 0.0
+        src_port_ephemeral = 1.0 if 49152 <= src_port <= 65535 else 0.0
+        dst_port_ephemeral = 1.0 if 49152 <= dst_port <= 65535 else 0.0
+
+        # Packet-size distribution — we only have mean/total per direction, so
+        # min/max are approximated by the per-direction averages and std is
+        # the absolute deviation between them. This is lossy but positional-
+        # schema-correct and stable across calls.
+        avg_fwd = bytes_fwd / packets_fwd if packets_fwd > 0 else 0.0
+        avg_rev = bytes_rev / packets_rev if packets_rev > 0 else 0.0
+        packet_size_mean = bytes_total / packet_count if packet_count > 0 else 0.0
+        packet_size_min = min(avg_fwd, avg_rev) if (avg_fwd or avg_rev) else 0.0
+        packet_size_max = max(avg_fwd, avg_rev)
+        packet_size_std = abs(avg_fwd - avg_rev) / 2.0
+
+        # Inter-arrival / rate — approximated from duration and packet count.
+        inter_arrival_mean = duration / max(packet_count - 1, 1)
+        inter_arrival_std = 0.0
+        packet_rate_mean = packet_count / duration_safe
+        packet_rate_std = 0.0
+
+        # Asymmetry
+        bytes_asymmetry = (
+            abs(bytes_fwd - bytes_rev) / bytes_total if bytes_total > 0 else 0.0
+        )
+        packet_asymmetry = (
+            abs(packets_fwd - packets_rev) / packet_count if packet_count > 0 else 0.0
+        )
+
+        # Idle / active-time metrics are not tracked in Phase I — 0 is honest.
+        idle_time_max = 0.0
+        active_time_mean = 0.0
+        idle_time_mean = 0.0
+        flow_iat_mean = inter_arrival_mean
+        flow_iat_std = 0.0
+
+        values = {
+            "flow_duration": duration,
+            "packet_count": packet_count,
+            "avg_packet_size": packet_size_mean,
+            "bytes_total": bytes_total,
+            "byte_rate": bytes_total / duration_safe,
+            "packets_fwd": packets_fwd,
+            "packets_rev": packets_rev,
+            "bytes_fwd": bytes_fwd,
+            "bytes_rev": bytes_rev,
+            "fwd_rev_ratio": packets_fwd / max(packets_rev, 1.0),
+            "tcp_flags_count": float(len(set(flags_tokens))),
+            "tcp_syn_count": float(tcp_syn_count),
+            "tcp_fin_count": float(tcp_fin_count),
+            "tcp_rst_count": float(tcp_rst_count),
+            "payload_entropy_fwd": _shannon_entropy(pf),
+            "payload_entropy_rev": _shannon_entropy(pr),
+            "payload_size_fwd": float(len(pf)),
+            "payload_size_rev": float(len(pr)),
+            "packet_size_mean": packet_size_mean,
+            "packet_size_std": packet_size_std,
+            "packet_size_min": packet_size_min,
+            "packet_size_max": packet_size_max,
+            "inter_arrival_mean": inter_arrival_mean,
+            "inter_arrival_std": inter_arrival_std,
+            "packet_rate_mean": packet_rate_mean,
+            "packet_rate_std": packet_rate_std,
+            "src_port_well_known": src_port_well_known,
+            "dst_port_well_known": dst_port_well_known,
+            "src_port_ephemeral": src_port_ephemeral,
+            "dst_port_ephemeral": dst_port_ephemeral,
+            "connection_established": connection_established,
+            "connection_closed": connection_closed,
+            "connection_reset": connection_reset,
+            "urg_flag_count": float(urg_flag_count),
+            "psh_flag_count": float(psh_flag_count),
+            "ack_flag_count": float(ack_flag_count),
+            "protocol_tcp": protocol_tcp,
+            "protocol_udp": protocol_udp,
+            "protocol_icmp": protocol_icmp,
+            "bytes_asymmetry": bytes_asymmetry,
+            "packet_asymmetry": packet_asymmetry,
+            "idle_time_max": idle_time_max,
+            "active_time_mean": active_time_mean,
+            "idle_time_mean": idle_time_mean,
+            "flow_iat_mean": flow_iat_mean,
+            "flow_iat_std": flow_iat_std,
+        }
+        # Emit strictly in FEATURE_NAMES positional order (contract guarantee).
+        vec = np.fromiter(
+            (values[name] for name in FEATURE_NAMES),
+            dtype=np.float32,
+            count=NUM_FEATURES,
+        )
+        # Sanitize NaN/Inf that can creep in from upstream arithmetic.
+        if not np.all(np.isfinite(vec)):
+            vec = np.nan_to_num(vec, nan=0.0, posinf=0.0, neginf=0.0)
+        return vec
 
     def extract_flow_features(self, flow_dict: Dict) -> np.ndarray:
         """Public API for extracting flow feature vectors."""
@@ -348,7 +596,14 @@ class MLModelManager:
                 'time_ms': inference_time
             }
         except Exception as e:
-            logger.error(f"Anomaly scoring error: {e}")
+            # Log once per process to avoid flooding when a stale artifact
+            # slips past the load-time schema guard (e.g. live retrain in
+            # progress). Subsequent failures downgrade to debug.
+            if not self._anomaly_error_logged:
+                logger.error(f"Anomaly scoring error: {e}")
+                self._anomaly_error_logged = True
+            else:
+                logger.debug(f"Anomaly scoring error (suppressed): {e}")
             return None
 
     def _score_classification(self, features: np.ndarray) -> Optional[Dict]:
@@ -373,7 +628,11 @@ class MLModelManager:
                 'time_ms': inference_time
             }
         except Exception as e:
-            logger.error(f"Classification scoring error: {e}")
+            if not self._classifier_error_logged:
+                logger.error(f"Classification scoring error: {e}")
+                self._classifier_error_logged = True
+            else:
+                logger.debug(f"Classification scoring error (suppressed): {e}")
             return None
 
     def _score_payload(self, payload_bytes: bytes) -> Optional[Dict]:

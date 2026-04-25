@@ -113,14 +113,26 @@ class AnomalyAutoencoder(nn.Module):
 
     @classmethod
     def load(cls, filepath: str, device: str = 'cpu') -> 'AnomalyAutoencoder':
-        """Load model weights (weights_only=True prevents arbitrary code execution)."""
-        model = cls(device=device)
-        model.load_state_dict(
-            torch.load(filepath, map_location=device, weights_only=True)
-        )
+        """Load model weights (weights_only=True prevents arbitrary code execution).
+
+        Infers ``input_dim`` and ``latent_dim`` from the saved state_dict so
+        checkpoints trained on feature pipelines wider than the default 20
+        (e.g. the combined CIC+UNSW pipeline which emits ~196 features) load
+        correctly instead of hitting a shape-mismatch error.
+        """
+        state = torch.load(filepath, map_location=device, weights_only=True)
+        # encoder.0.weight: [12, input_dim]; encoder.4.weight: [latent_dim, 12]
+        enc0 = state.get('encoder.0.weight')
+        enc_last = state.get('encoder.4.weight')
+        input_dim = enc0.shape[1] if enc0 is not None else 20
+        latent_dim = enc_last.shape[0] if enc_last is not None else 8
+        model = cls(input_dim=input_dim, latent_dim=latent_dim, device=device)
+        model.load_state_dict(state)
         model = model.to(device)
         model.eval()
-        logger.info(f"Autoencoder loaded from {filepath}")
+        logger.info(
+            f"Autoencoder loaded from {filepath} (input_dim={input_dim}, latent_dim={latent_dim})"
+        )
         return model
 
 
@@ -294,6 +306,40 @@ class AnomalyDetectionEngine:
         X_scaled = self.scaler.transform(X)
         X_tensor = torch.FloatTensor(X_scaled).to(self.device)
         return self.autoencoder.get_latent_embeddings(X_tensor).cpu().numpy()
+
+    def cluster_latent(
+        self,
+        X: np.ndarray,
+        eps: float = 0.6,
+        min_samples: int = 4,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Cluster rows of ``X`` in autoencoder latent space using DBSCAN.
+
+        Used by the novel-class proposal endpoint to group unclassified
+        high-anomaly flows into coherent candidate clusters. DBSCAN is
+        chosen over KMeans because the number of novel clusters is
+        unknown a-priori and noise/outlier rejection (label ``-1``) is
+        desirable — isolated flows should never drive a class proposal.
+
+        Args:
+            X: Raw engineered feature matrix (n_samples, NUM_FEATURES).
+            eps: Neighborhood radius in latent space.
+            min_samples: Minimum members to form a cluster core.
+
+        Returns:
+            labels:     (n_samples,) int array; -1 for noise, >=0 for clusters.
+            embeddings: (n_samples, latent_dim) float array used for clustering.
+        """
+        from sklearn.cluster import DBSCAN  # local import: heavy + rarely hit path
+
+        embeddings = self.get_latent_embeddings(X)
+        if len(embeddings) < min_samples:
+            # Not enough points to cluster — everything is noise.
+            return np.full(len(embeddings), -1, dtype=np.int64), embeddings
+        labels = DBSCAN(eps=eps, min_samples=min_samples, n_jobs=-1).fit_predict(
+            embeddings
+        )
+        return labels.astype(np.int64), embeddings
 
     def save_models(self, model_dir: str):
         """Save both models to disk with integrity signatures."""

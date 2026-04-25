@@ -716,42 +716,36 @@ async def list_flows(
                 ttl_src = feat.get("ttl")
                 score = float(feat.get("threat_score", 0.0))
 
-                # ML scoring — only if not already classified upstream.
-                if not feat.get("classification") or classification_val == "BENIGN":
-                    mgr = _get_ml_manager()
-                    if mgr:
-                        try:
-                            flow_dict = {
-                                'src_ip': src, 'dst_ip': dst,
-                                'src_port': sp, 'dst_port': dp,
-                                'protocol': proto,
-                                'duration': dur,
-                                'packets': pkts_s + pkts_r,
-                                'bytes': bs + br_,
-                                'timestamp': datetime.now(timezone.utc).timestamp(),
-                            }
-                            ml_result = mgr.score_flow(flow_dict)
-                            score = ml_result.get('ensemble_threat_score', score)
-                            cls_info = ml_result.get('scores', {}).get('classification', {})
-                            if cls_info and cls_info.get('predicted_class'):
-                                classification_val = cls_info['predicted_class']
+                # ML scoring — the ``backend/worker.py`` Redis Streams
+                # consumer (Master Prompt FIX 5) is the single source of
+                # truth for per-flow scores. This endpoint MUST NOT do
+                # synchronous ``score_flow`` calls on cache misses: at
+                # production ingest rates a 100-entry page with 100 cache
+                # misses = 100 serial XGBoost+Autoencoder forward passes
+                # on the FastAPI event loop, which saturates logging
+                # (drift warnings) and stalls the entire API. Flows not
+                # yet in the cache are surfaced with ``BENIGN`` / score 0
+                # — the worker will fill them in within seconds and the
+                # UI auto-refresh polls every 5 s.
+                cls_info: Dict[str, Any] = {}
+                cached_raw = None
+                try:
+                    cached_raw = r.get(f"scored:flow:{entry_id}")
+                except Exception:
+                    cached_raw = None
 
-                            try:
-                                from api.ml_routes import store_embedding_point
-                                store_embedding_point({
-                                    "id": entry_id,
-                                    "x": 0.0, "y": 0.0, "z": 0.0,
-                                    "anomaly_score": score,
-                                    "threat_class": classification_val or "UNKNOWN",
-                                    "confidence": cls_info.get('confidence', 0.0) if cls_info else 0.0,
-                                    "src_ip": src,
-                                    "dst_ip": dst,
-                                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                                })
-                            except Exception:
-                                pass
-                        except Exception as ml_err:
-                            logger.debug(f"ML scoring skipped for flow: {ml_err}")
+                if cached_raw:
+                    try:
+                        cached = json.loads(cached_raw)
+                        score = float(cached.get("threat_score", score))
+                        if cached.get("classification"):
+                            classification_val = cached["classification"]
+                        cls_info = {
+                            "predicted_class": classification_val,
+                            "confidence": float(cached.get("confidence", 0.0) or 0.0),
+                        }
+                    except Exception:
+                        pass
 
                 # Post-ML classification filter / score filter.
                 if classification and classification.lower() != classification_val.lower():

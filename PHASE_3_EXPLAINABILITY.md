@@ -49,7 +49,7 @@ engine = ExplainabilityEngine()
 engine.set_models(classifier, payload, behavioral, anomaly)
 
 explanation = engine.explain_flow_threat(
-    flow_features=np.array([...50 features...]),
+    flow_features=np.array([...46 canonical features...]),
     threat_score_result=model_manager.score_flow(features),
     flow_key="192.168.1.1:1234->10.0.0.1:443"
 )
@@ -290,7 +290,7 @@ Model Manager (Ensemble Scoring)
     ↓
 ExplainabilityEngine
     ↓
-├─ SHAP TreeExplainer → Feature Importance (50 features)
+├─ SHAP TreeExplainer → Feature Importance (46 canonical features)
 ├─ Attention Extraction → Byte-level Heatmap (256 values)
 ├─ Behavioral Breakdown → Risk Factors (5 types)
 └─ Summary Generation → Text Explanation

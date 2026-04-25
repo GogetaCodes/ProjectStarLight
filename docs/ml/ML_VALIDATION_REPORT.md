@@ -16,7 +16,7 @@ AEGIS employs a 5-engine ensemble for network threat classification, combining c
 | Engine | Algorithm | Weight | Rationale |
 |--------|-----------|--------|-----------|
 | **Anomaly Detector** | Isolation Forest + Deep Autoencoder | 15% | Unsupervised detection of statistical deviations. Catches zero-day threats with no signature. IF provides fast screening; AE provides precise anomaly scoring via reconstruction error. |
-| **Threat Classifier** | XGBoost (multi-class, 10 categories) | 35% | Supervised classification of known threat families. Gradient boosting excels on tabular network flow features. 47 engineered features capture packet statistics, protocol behavior, and payload characteristics. |
+| **Threat Classifier** | XGBoost (multi-class, 10 categories) | 35% | Supervised classification of known threat families. Gradient boosting excels on tabular network flow features. The canonical **46-feature** schema (`backend/ml/contracts.py::FEATURE_NAMES`) covers packet statistics, protocol behavior, and payload characteristics; it is projected from the 78 raw CICIDS columns at training time and enforced at load time by `MLModelManager._enforce_feature_schema()`. |
 | **Payload Analyzer** | CNN + BiLSTM + Attention | 20% | Deep packet inspection via neural sequence modeling. CNN extracts local byte patterns; BiLSTM captures temporal dependencies; attention mechanism focuses on discriminative payload regions. |
 | **Behavioral Analyzer** | NetworkX Graph Analysis | 15% | Graph-based detection of lateral movement, beaconing, data staging. Models host communication patterns as a directed graph and detects anomalous structural changes. |
 | **Signature Engine** | Snort/YARA/Custom Rules | 15% | Deterministic matching for known-bad patterns. Provides guaranteed detection of IOC-matched threats and compliance with signature-based detection requirements. |
@@ -29,7 +29,15 @@ AEGIS employs a 5-engine ensemble for network threat classification, combining c
 
 The weighted ensemble reduces the false-positive rate while maintaining >95% detection rate by requiring agreement across complementary detection paradigms.
 
-### 1.2 Feature Engineering (47 Features)
+### 1.2 Feature Engineering (46 canonical features)
+
+The live flow extractor, the training pipeline, and every persisted artifact
+share a single source of truth: `FEATURE_NAMES` / `NUM_FEATURES` in
+[`backend/ml/contracts.py`](../../backend/ml/contracts.py). Training projects
+the 78 raw CICIDS2017 columns down to these 46 features before fitting the
+scaler/IF/AE/XGBoost stack. At load time, any artifact whose
+`scaler.n_features_in_` or `booster.num_features()` disagrees with
+`NUM_FEATURES` is disabled with a one-shot WARN rather than served.
 
 **Statistical Features (13):**
 - packet_count, byte_count, duration_seconds
