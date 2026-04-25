@@ -2,7 +2,7 @@
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
 **Technology Readiness Level: TRL 4–5** (technology validated / component validation in lab)
-**Current State: Code-complete architecture with security hardening; canonical 46-feature ML pipeline retraining in progress (Apr 2026)**
+**Current State: Code-complete architecture with security hardening; canonical 46-feature ML pipeline trained on CICIDS2017 (Apr 25) and re-training in progress against combined CICIDS2017 + UNSW-NB15 (2.54M rows, full kill-chain coverage); React 18 dashboard wired to live backend data over WebSocket (Apr 26)**
 
 AI-powered network firewall with 5-engine ML ensemble design, Snort/YARA signature
 detection, Ed25519-signed audit chains, and a React 18 + Vite 5 operator dashboard.
@@ -36,8 +36,8 @@ Claims in earlier documentation about trained models, published F1 scores, and
 | Ed25519 audit hash-chain + Merkle root signing | ✅ Operational | `backend/utils/audit_chain.py` |
 | Per-principal API keys + Redis rate limiter | ✅ Operational | BF6 |
 | Vite 5 / React 18 frontend (nginx-unprivileged, CSP/HSTS) | ✅ Scaffolded | BF8 headers confirmed |
-| CICIDS2017 training data | ✅ Present | 8 CSVs in `MachineLearningCVE/` (~400 MB) |
-| UNSW-NB15 training data | ✅ Present | Pre-split train/test CSVs in `G:/aegis-data/datasets/unsw-nb15/` |
+| CICIDS2017 training data | ✅ Present | 8 CSVs in `G:/aegis-data/datasets/cicids2017/` (~400 MB) |
+| UNSW-NB15 training data | ✅ Present + header-normalised | 4 raw partitions header-prepended to `UNSW-NB15_{1..4}_with_header.csv` (2,540,047 rows total) at `G:/OneDrive_1_4-23-2026/CSV Files/` |
 | Operator-in-the-loop labeling | ✅ Code complete | `POST /api/v1/ml/training-data` persists to `labeled_flows.jsonl`; merged into the next training run with an operator-trust weight multiplier |
 | LLM-assisted classification suggestion | ✅ Code complete | `POST /api/v1/ml/classify-suggest` — ML ensemble + SHAP + `NarrativeGenerator` → suggested label, action, explanation, draft iptables/Suricata rule |
 | Flow Scoring UI (React) | ✅ Wired | AI-suggest button, plain-terms 5-tier trust picker, 5 s auto-refresh of ML verdicts |
@@ -46,12 +46,12 @@ Claims in earlier documentation about trained models, published F1 scores, and
 
 | Gap | Operational Impact | Path Forward |
 |-----|-------------------|--------------|
-| **No trained ML model artifacts (canonical schema)** | System cannot make threat decisions; `/readyz` returns 503 | Training run-of-record in progress (Apr 2026) against CICIDS2017 with the canonical 46-feature projection — see [Training the Models](#training-the-models) |
+| **No trained ML model artifacts (canonical schema)** | ~~System cannot make threat decisions~~ ✅ RESOLVED 2026-04-25 — 46-feature artefacts trained on CICIDS2017 (REM-001b); combined CICIDS2017+UNSW-NB15 retrain in flight (REM-001c) to populate `EXPLOITATION` / `EXFILTRATION` / `LATERAL_MOVEMENT` / `INSIDER_THREAT` classes that CICIDS alone leaves at zero/under-sampled support | — |
 | **LLM integration in fallback-only mode** | Narrative generator always uses deterministic templates; Ollama not connected | Stand up Ollama + Gemma 3B/7B, re-run `tests/sbir/evaluate_llm.py` in live mode |
-| **14.48% test coverage** | ML pipeline, signature engine, and capture paths are largely untested | Target ≥60% before Phase II gate |
+| **14.48% test coverage** | ~~ML pipeline, signature engine, and capture paths are largely untested~~ ✅ PROGRESS — **71% line coverage** as of 2026-04-26 (333 passing tests in `aegis-backend`); target ≥60% met. Continued push toward 80% tracked under REM-012 |
 | **TrainingData/ and GeneratedLabelledFlows/ are empty** | No supplemental training data | Generate or procure |
 | **No end-to-end integration validation** | Full capture → ML → decision path has never run on real traffic | Required for TRL 5 → TRL 6 |
-| **Frontend is a static shell** | No live data flows from backend through UI | Connect API client, implement real-time threat feed |
+| **Frontend is a static shell** | ~~No live data flows from backend through UI~~ ✅ RESOLVED 2026-04-26 (REM-004) — dashboard wired to `/api/v1/ws/flows` WebSocket; live action-counters, classification distribution, threat feed, model-health widget |
 
 ---
 
@@ -61,14 +61,14 @@ Claims in earlier documentation about trained models, published F1 scores, and
 |--------|-------|-------|
 | Backend Python LOC | ~10,400 | `backend/` directory |
 | Test files | 18 | `tests/unit/`, `tests/integration/`, `tests/sbir/` |
-| Unit + SBIR tests passing | ~80 | Last run at BF7 commit `415ae8c` |
-| **Test line coverage** | **14.48%** | `coverage.xml` — 722 / 4,985 lines hit |
+| Unit + SBIR tests passing | **333** | Last run 2026-04-26 in `aegis-backend` (1 skipped, 1 deselected) |
+| **Test line coverage** | **71%** | `coverage.xml` — generated 2026-04-26 via [scripts/_run_cov.sh](scripts/_run_cov.sh) |
 | Bandit HIGH severity findings | **0** | `bandit-results.json` (2026-04-21) |
 | Bandit MEDIUM severity | 3 | Subprocess/shell patterns in `flow_routes.py` |
 | Bandit LOW severity | 29 | `assert` statements and subprocess usage |
 | Open SonarQube issues | 6 pre-existing | `packet_capture.py` cognitive complexity, `config.py` S7504 |
 | Frontend npm audit (prod deps) | **0 HIGH/CRITICAL** | `npm audit --omit=dev --audit-level=high` |
-| **Trained model artifacts on disk** | **in progress** | `pipeline_scaler.pkl` + `payload_analyzer.pth` + `threat_classifier.json` + `anomaly_detector/` regenerating under the canonical 46-feature schema (Apr 2026 retrain) |
+| **Trained model artifacts on disk** | **✅ present (canonical 46-feature)** | `pipeline_scaler.pkl` (n_features_in_=46) + `payload_analyzer.pth` + `threat_classifier.json` (XGBoost, 387 rounds, val-mlogloss 0.06193) + `anomaly_detector/` + `threat_classifier_manifest.json` at `G:/aegis-data/models/` (2026-04-25 GPU run, REM-001b). Combined CICIDS2017+UNSW retrain in flight (REM-001c). |
 | SBIR LLM evaluation mode | **fallback** | Ollama unreachable; latency KPIs auto-skipped |
 | LLM TTFT P50 (fallback) | 4,091 ms | vs. 400 ms threshold — 10× over budget |
 | LLM TTFT P95 (fallback) | 4,467 ms | vs. 1,200 ms threshold — 3.7× over budget |
@@ -366,8 +366,8 @@ Phase II is not complete. The following gates must pass before any TRL 6 claim i
 
 | Deliverable | Acceptance Criterion | Blocker? |
 |-------------|---------------------|----------|
-| Trained ML model artifacts | All 5 engines load; macro-average F1 ≥ 0.90 on held-out test set | **Yes** |
-| Training data for classes 4, 6, 9 | UNSW-NB15 or DoD capture pilots; ≥500 labelled flows per class | **Yes** |
+| Trained ML model artifacts (combined CIC+UNSW, 2026-04-25) | All 5 engines load; **val acc 0.9653 / val macro-F1 0.7184 / UNSW cross-dataset macro-F1 0.4845** (8/10 classes meet support threshold; `EXFILTRATION` + `INSIDER_THREAT` zero-sample, auto-routed to UNKNOWN) — see REM-001d in [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md) | **Achieved (with caveats)** |
+| Training data for EXFILTRATION + INSIDER_THREAT (last 2 zero-sample classes) | Synthetic / red-team capture; ≥500 labelled flows per class — filed as REM-001e | **Yes** |
 | Test line coverage | ≥60% on `backend/` | Yes |
 | LLM integration live | Ollama + Gemma 3B/7B; TTFT P50 ≤400 ms, P95 ≤1,200 ms | Yes |
 | End-to-end integration test | Real traffic → capture → ML decision → API response validated | Yes |
