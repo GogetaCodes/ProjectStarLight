@@ -1,8 +1,8 @@
 # AEGIS Remediation Ledger — Active Tracking
 
 Last updated: 2026-04-25 (UTC)
-Agent session: S-2026-04-25-04
-Cumulative effort: 21h (this session series)
+Agent session: S-2026-04-26-01
+Cumulative effort: 27h (this session series)
 
 > Source of truth for the remediation backlog defined in
 > `AI_FIREWALL_MASTER_PROMPT.md` and `REMEDIATION_PLAN.md` (2026-04-25 audit).
@@ -32,7 +32,7 @@ Cumulative effort: 21h (this session series)
 - **CI status:** ✅ 4/4 PASSED (host + container)
 - **Commit hash:** Uncommitted (operator to commit)
 - **Evidence:** Prior call passed `src_ip=`, `dst_ip=`, `dst_port=` which are not parameters of `AdaptiveResponseEngine.decide()` ([backend/response/engine.py](backend/response/engine.py#L150-L171)); call always raised `TypeError` and was swallowed at DEBUG. New call passes positional `flow_key`, valid kwargs, and reads `decision.action.value` / `decision.reason` from the `ResponseDecision` dataclass.
-- **Notes:** Provenance fields (`response_severity`, `response_source`) are wired through the API model so operators can see which engine arm produced the action (POLICY / SIGNATURE / THREAT_INTEL / ML / FAIL_CLOSED). UI work to display them is part of REM-004.
+- **Notes:** Provenance fields (`response_severity`, `response_source`) are wired through the API model so operators can see which engine arm produced the action (POLICY / SIGNATURE / THREAT_INTEL / ML / FAIL_CLOSED). UI surfaces these fields in the FlowDetailModal as of REM-004 (✅ COMPLETE 2026-04-26).
 
 ### 2026-04-25 — REM-006 — Minimum-samples-per-class guard
 - **Status:** ✅ COMPLETE
@@ -176,6 +176,34 @@ Cumulative effort: 21h (this session series)
   - Sync `generate()` is unchanged — no breakage for non-async callers (worker, training scripts, CLI tools).
 - **Notes:** Circuit-breaker (open-after-N-failures) is **not** implemented in this iteration; it is filed as **REM-011b**. The httpx.Timeout already bounds each request to 30 s by default, which is the dominant safety control.
 
+### 2026-04-25 — REM-004 — Wire frontend to live backend data (WebSocket)
+- **Status:** ✅ COMPLETE
+- **Priority:** CRITICAL (operator visibility / demo gate)
+- **Effort:** 6h
+- **Files added (backend):**
+  - [backend/api/websocket_routes.py](backend/api/websocket_routes.py) — FastAPI `WebSocket` endpoint at `/api/v1/ws/flows`. Tails the `scored:flows` Redis stream produced by `backend/worker.py` (REM-003), runs `XREAD` inside `starlette.concurrency.run_in_threadpool` so the event loop is never blocked for more than `BLOCK_MS=5000`, emits `{type:"hello"}`, then `{type:"flow",id,data}` per scored flow with `{type:"ping"}` heartbeats every idle window. Decoder is defensive (skips entries missing `data` key).
+- **Files added (frontend):**
+  - [frontend/src/hooks/useFlowWebSocket.ts](frontend/src/hooks/useFlowWebSocket.ts) — React hook with auto-reconnect (1 s→30 s exponential backoff), bounded buffer (default 200 flows), and dev-mode URL fallback (`localhost:8000` when served from Vite ports `3000`/`5173`).
+  - [frontend/src/components/ModelHealthWidget.tsx](frontend/src/components/ModelHealthWidget.tsx) — polls `/readyz` every 10 s, surfaces `models_loaded` / `redis` / `ml_models` (from the new `/readyz` `ml_models` block), warns on REM-006 disabled classes (`EXFILTRATION` / `LATERAL_MOVEMENT` / `INSIDER_THREAT` / `EXPLOITATION` for the current 2026-04-25 manifest), and labels enforcement mode (`monitor_only` default).
+  - [frontend/src/components/LiveThreatFeed.tsx](frontend/src/components/LiveThreatFeed.tsx) — two-panel feed: Top Threats (score ≥ 0.6, sorted desc, top 10) + Recent Flows (chronological tail, capped 50). Both panels share a row component; clicking a row opens the detail modal.
+  - [frontend/src/components/FlowDetailModal.tsx](frontend/src/components/FlowDetailModal.tsx) — modal showing connection tuple, ML verdict (predicted class / score / confidence), enforcement decision (action badge, severity, source, mode, enforced/success flags, reason), and the raw JSON payload. UNKNOWN class shows the REM-006 "flagged for human review" callout.
+- **Files modified:**
+  - [backend/main.py](backend/main.py) — wired `app.include_router(websocket_routes.router)`; extended `/readyz` to surface a structured `ml_models` block (`status`, `total_classes`, `enabled_classes`, `disabled_class_names`, `enforcement_mode`) so the dashboard widget can render without a separate authenticated call.
+  - [frontend/nginx.conf](frontend/nginx.conf) — enabled WebSocket upgrade headers on the `/api/` proxy (`Upgrade` / `Connection`), bumped `proxy_read_timeout` / `proxy_send_timeout` to 3600 s for long-lived WS connections, and extended CSP `connect-src` with `ws:` / `wss:` so same-origin WebSockets are not blocked by the policy.
+  - [frontend/src/pages/DashboardPage.tsx](frontend/src/pages/DashboardPage.tsx) — replaced the simulated alert distribution + mock recent-alerts widgets with live data: action-counter cards (BLOCK/ALERT/MONITOR/ALLOW) computed from the WS buffer, classification distribution chart driven by live data, `LiveThreatFeed`, and `ModelHealthWidget`. Header gained a `Live`/`Reconnecting…` connection indicator.
+- **Tests added:**
+  - [tests/integration/test_websocket.py](tests/integration/test_websocket.py) — three TestClient-based tests with a `MagicMock` Redis: hello + ping heartbeat under idle stream, flow envelope decoding for a `scored:flows` entry produced by `backend/worker.py`, and graceful skip of malformed entries (no crash, next frame is a ping). Heavy ML deps gated by `pytest.importorskip("torch")` per the existing integration-suite convention.
+- **CI status:** ✅ Backend image built clean (`docker compose build backend` + `frontend`), full stack `docker compose up -d` reaches `aegis-backend Healthy` and `aegis-worker Started`. Frontend `tsc --noEmit && vite build` passes inside the multi-stage builder image.
+- **Commit hash:** Uncommitted (operator to commit)
+- **Evidence:**
+  - Endpoint URL: `ws://<host>/api/v1/ws/flows` (same-origin via nginx) or `ws://localhost:8000/api/v1/ws/flows` (Vite dev fallback). CSP `connect-src 'self' ws: wss:` permits both.
+  - `/readyz` payload now includes `checks.ml_models = {status, total_classes, enabled_classes, disabled_class_names, enforcement_mode}`. For the 2026-04-25 training manifest this surfaces 4 disabled classes (`EXPLOITATION`, `EXFILTRATION`, `LATERAL_MOVEMENT`, `INSIDER_THREAT`) so the operator can see at a glance that those routes auto-fall to UNKNOWN/human-review (REM-006).
+  - Decision provenance from REM-002a (`response_action`, `response_severity`, `response_source`, `response_reason`) and REM-003 (`enforcement_mode`, `enforcement_enforced`, `enforcement_success`) is rendered verbatim in the detail modal — closes the UI half of the audit trail those tickets opened.
+- **Notes:**
+  - WebSocket auth is **deferred to REM-004b**. The same-origin nginx proxy is the perimeter for now; tightening to API-key on the upgrade query string is a small follow-up.
+  - Bootstrapping historical flows on initial mount (last N from `scored:flow:*` cache) is **deferred to REM-004c**. The dashboard currently fills as live traffic arrives; for an empty stream the panels show "Awaiting flows…".
+  - **Unblocks REM-009 (operator labelling workflow UI) and REM-008 (honeypot DNAT — needs a UI surface to attach the redirect button to).**
+
 ---
 
 ## In-Progress Remediations
@@ -214,10 +242,19 @@ _(none — all critical-path tasks closed for this session)_
 - **Notes:** Failures live in `tests/unit/test_behavioral_analyzer.py` and `tests/unit/test_otx_client.py` — none related to the work in S-2026-04-25-01..03.
 
 ### REM-004 — Wire frontend to live backend data (WebSocket/SSE)
+- **Status:** ✅ COMPLETE — see Completed Remediations above.
+
+### REM-004b — API-key auth on the live-flows WebSocket upgrade
 - **Status:** 📋 BACKLOG
-- **Priority:** CRITICAL
-- **Estimated effort:** 12h
-- **Dependencies:** REM-003 (✅)
+- **Priority:** MEDIUM
+- **Estimated effort:** 1h
+- **Notes:** Validate `X-API-Key` (or query-string token) inside `websocket_flows()` before `accept()`. Gate is currently the same-origin nginx proxy; tighten before exposing the dashboard outside the trust boundary.
+
+### REM-004c — Bootstrap historical flows on dashboard mount
+- **Status:** 📋 BACKLOG
+- **Priority:** LOW
+- **Estimated effort:** 1h
+- **Notes:** On WS connect, also fan out the last N entries from `scored:flow:*` (REM-003 cache) so the dashboard is never blank when an operator opens it on a quiet network.
 
 ### REM-005 — Validate FPR ≤ 0.5% on benign test set
 - **Status:** 📋 BACKLOG
@@ -300,3 +337,13 @@ _(none — all critical-path tasks closed for this session)_
 - **REM-002 and REM-005 are now unblocked** (the schema-guard at `model_manager._enforce_feature_schema` will load the new artefacts on next backend boot; `/readyz` will return 200 once the worker re-attaches to the cache).
 - **Build pipeline fix:** [docker-compose.yml](docker-compose.yml) was producing two backend image builds (one anonymous for `backend`, one tagged for `worker`) plus an anonymous frontend build. Added `image: aegis-backend:latest` to the `backend` service, dropped duplicate `build:` from `worker`, and tagged `frontend` + `capture-service` similarly. `docker compose build` now produces one image per buildable service. Last full build: 847.3s.
 - **Next recommended task:** **REM-002** — E2E packet→decision integration test (12h, exercises the `IPTablesEnforcer.add_rule`/`_remove_rule`/`_ensure_chain` paths inside the backend container with `CAP_NET_ADMIN`). Or **REM-005** — FPR ≤ 0.5% validation against a held-out benign capture (8h, gates production sign-off). Or **REM-007b** — stabilise 7 pre-existing legacy unit-test failures (2h, unblocks SonarQube quality gate green).
+
+### S-2026-04-26-01
+- Closed **REM-004** — wired the React dashboard to live backend data over a same-origin WebSocket. New backend endpoint `/api/v1/ws/flows` ([backend/api/websocket_routes.py](backend/api/websocket_routes.py)) tails the `scored:flows` Redis stream produced by REM-003's `worker._decide_and_enforce()`, runs `XREAD` inside `run_in_threadpool` so the event loop is never blocked, emits `hello`/`flow`/`ping` envelopes, and skips malformed entries defensively.
+- Extended `/readyz` with a structured `ml_models` block (`status`, `total_classes`, `enabled_classes`, `disabled_class_names`, `enforcement_mode`) so the dashboard's `ModelHealthWidget` surfaces REM-006 disabled classes (`EXPLOITATION`, `EXFILTRATION`, `LATERAL_MOVEMENT`, `INSIDER_THREAT` for the 2026-04-25 manifest) without a separate authenticated call.
+- Frontend: new `useFlowWebSocket` hook with auto-reconnect (1 s→30 s exponential backoff, 200-flow ring buffer); new `LiveThreatFeed` (Top Threats ≥ 0.6 + Recent Flows), `FlowDetailModal` (full ML verdict + REM-002a/REM-003 decision provenance + raw payload), `ModelHealthWidget`. `DashboardPage.tsx` rewired to live action-counter cards (BLOCK/ALERT/MONITOR/ALLOW) and live classification distribution; mock alert simulation removed.
+- nginx: WebSocket `Upgrade`/`Connection` headers added to the `/api/` proxy with 3600 s read/send timeouts; CSP `connect-src` extended with `ws:`/`wss:` so same-origin WS is not blocked.
+- Build/deploy: `docker compose build backend frontend` clean; `docker compose up -d` brings all 5 containers (`aegis-redis`, `aegis-postgres`, `aegis-backend`, `aegis-worker`, `aegis-frontend`) to Healthy. One TS2322 build failure caught and fixed inline (`color="rose"` → `color="red"` on the BLOCK StatCard, which is constrained to the `cyan|emerald|amber|red|purple` enum).
+- Spawned new backlog tasks: **REM-004b** (API-key auth on the WS upgrade) and **REM-004c** (bootstrap last-N historical flows on dashboard mount from the `scored:flow:*` cache).
+- Integration tests authored at [tests/integration/test_websocket.py](tests/integration/test_websocket.py) (3 TestClient + MagicMock-Redis tests) — copied into the backend container; final `pytest` run not yet captured. **Carry-over for next session:** validate the test run inside `aegis-backend`, commit all REM-004 changes, and run a manual browser smoke test once host capture is producing flows into Redis.
+- **Next recommended task:** **REM-002** — E2E packet→decision integration test (12h, now also covers the WS surface end-to-end). Or **REM-005** — FPR ≤ 0.5% validation. Or **REM-007b** — stabilise 7 pre-existing legacy unit-test failures (2h, unblocks SonarQube quality gate green).

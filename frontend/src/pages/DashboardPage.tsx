@@ -1,13 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Activity,
   Wifi,
   ShieldAlert,
   Cpu,
   Network,
-  ArrowUpRight,
-  ArrowDownRight,
   Clock,
+  Radio,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -22,6 +21,9 @@ import {
 } from 'recharts';
 import StatCard from '../components/StatCard';
 import ThreatGauge from '../components/ThreatGauge';
+import ModelHealthWidget from '../components/ModelHealthWidget';
+import LiveThreatFeed from '../components/LiveThreatFeed';
+import { useFlowWebSocket } from '../hooks/useFlowWebSocket';
 import { fetchHealth, fetchCaptureStats, fetchGPUStatus, CaptureStats, HealthStatus, GPUStatus } from '../api/client';
 
 interface TrafficPoint {
@@ -35,14 +37,58 @@ const DashboardPage: React.FC = () => {
   const [capture, setCapture] = useState<CaptureStats | null>(null);
   const [gpu, setGpu] = useState<GPUStatus | null>(null);
   const [trafficHistory, setTrafficHistory] = useState<TrafficPoint[]>([]);
-  const [threatLevel, setThreatLevel] = useState(0.12);
-  const [recentAlerts, setRecentAlerts] = useState<Array<{
-    id: number;
-    type: string;
-    severity: string;
-    source: string;
-    time: string;
-  }>>([]);
+
+  // REM-004: live flow stream from /api/v1/ws/flows.
+  const { flows, isConnected } = useFlowWebSocket();
+
+  // Average ensemble threat score across the live buffer (clipped to [0,1]).
+  const threatLevel = useMemo(() => {
+    if (flows.length === 0) return 0;
+    const sum = flows.reduce((acc, f) => acc + (f.threat_score || 0), 0);
+    return Math.max(0, Math.min(1, sum / flows.length));
+  }, [flows]);
+
+  // Distribution of predicted classes across the live buffer.
+  const alertDist = useMemo(() => {
+    const palette: Record<string, string> = {
+      DDOS: '#ef4444',
+      DOS: '#dc2626',
+      PORT_SCAN: '#f97316',
+      WEB_ATTACK: '#a855f7',
+      BRUTE_FORCE: '#8b5cf6',
+      EXPLOITATION: '#ec4899',
+      C2: '#f59e0b',
+      EXFILTRATION: '#eab308',
+      LATERAL_MOVEMENT: '#fb923c',
+      INSIDER_THREAT: '#facc15',
+      TROJAN: '#f43f5e',
+      UNKNOWN: '#64748b',
+      BENIGN: '#10b981',
+    };
+    const counts: Record<string, number> = {};
+    for (const f of flows) {
+      const k = f.classification || 'UNKNOWN';
+      counts[k] = (counts[k] || 0) + 1;
+    }
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name, count]) => ({
+        name,
+        count,
+        color: palette[name] ?? '#64748b',
+      }));
+  }, [flows]);
+
+  // Counts of recommended/response actions across the buffer.
+  const actionCounts = useMemo(() => {
+    const acc: Record<string, number> = { BLOCK: 0, ALERT: 0, MONITOR: 0, ALLOW: 0 };
+    for (const f of flows) {
+      const a = (f.response_action ?? f.recommended_action ?? 'MONITOR').toUpperCase();
+      acc[a] = (acc[a] || 0) + 1;
+    }
+    return acc;
+  }, [flows]);
 
   const poll = useCallback(async () => {
     try {
@@ -83,22 +129,6 @@ const DashboardPage: React.FC = () => {
     return `${b} B`;
   };
 
-  const sevColors: Record<string, string> = {
-    critical: 'bg-red-500/20 text-red-400 border-red-500/30',
-    high: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
-    medium: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-    low: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-  };
-
-  // Simulated alert distribution for the bar chart
-  const alertDist = [
-    { name: 'DDoS', count: 3, color: '#ef4444' },
-    { name: 'Scan', count: 7, color: '#f97316' },
-    { name: 'Exfil', count: 1, color: '#f59e0b' },
-    { name: 'Brute', count: 2, color: '#8b5cf6' },
-    { name: 'Normal', count: 42, color: '#10b981' },
-  ];
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -107,9 +137,21 @@ const DashboardPage: React.FC = () => {
           <h1 className="text-2xl font-bold text-white">Dashboard</h1>
           <p className="text-sm text-slate-500">Real-time network security overview</p>
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <Clock className="w-3.5 h-3.5" />
-          <span>Last update: {capture?.timestamp ? new Date(capture.timestamp).toLocaleTimeString() : '—'}</span>
+        <div className="flex items-center gap-3">
+          <div
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
+              isConnected
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+            }`}
+          >
+            <Radio className="w-3 h-3" />
+            {isConnected ? 'Live' : 'Reconnecting…'}
+          </div>
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <Clock className="w-3.5 h-3.5" />
+            <span>Last update: {capture?.timestamp ? new Date(capture.timestamp).toLocaleTimeString() : '—'}</span>
+          </div>
         </div>
       </div>
 
@@ -188,15 +230,59 @@ const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Bottom row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Alert type distribution */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-300 mb-4">Classification Distribution</h2>
+      {/* Action summary + Model health */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <StatCard
+            title="BLOCK"
+            value={actionCounts.BLOCK?.toLocaleString() ?? '0'}
+            subtitle="Live decisions"
+            icon={<ShieldAlert className="w-6 h-6" />}
+            color="red"
+          />
+          <StatCard
+            title="ALERT"
+            value={actionCounts.ALERT?.toLocaleString() ?? '0'}
+            subtitle="Live decisions"
+            icon={<ShieldAlert className="w-6 h-6" />}
+            color="amber"
+          />
+          <StatCard
+            title="MONITOR"
+            value={actionCounts.MONITOR?.toLocaleString() ?? '0'}
+            subtitle="Live decisions"
+            icon={<ShieldAlert className="w-6 h-6" />}
+            color="cyan"
+          />
+          <StatCard
+            title="ALLOW"
+            value={actionCounts.ALLOW?.toLocaleString() ?? '0'}
+            subtitle="Live decisions"
+            icon={<ShieldAlert className="w-6 h-6" />}
+            color="emerald"
+          />
+        </div>
+        <ModelHealthWidget />
+      </div>
+
+      {/* Bottom row — classification distribution + live feed */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 className="text-sm font-semibold text-slate-300 mb-4">
+          Classification Distribution {flows.length > 0 && (
+            <span className="text-xs text-slate-500 font-normal">
+              (live · {flows.length} flows)
+            </span>
+          )}
+        </h2>
+        {alertDist.length === 0 ? (
+          <div className="h-48 flex items-center justify-center text-slate-600 text-sm">
+            Awaiting flows…
+          </div>
+        ) : (
           <ResponsiveContainer width="100%" height={200}>
             <BarChart data={alertDist} layout="vertical">
               <XAxis type="number" tick={{ fill: '#64748b', fontSize: 10 }} />
-              <YAxis type="category" dataKey="name" tick={{ fill: '#94a3b8', fontSize: 11 }} width={50} />
+              <YAxis type="category" dataKey="name" tick={{ fill: '#94a3b8', fontSize: 11 }} width={120} />
               <Tooltip
                 contentStyle={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '8px' }}
                 labelStyle={{ color: '#94a3b8' }}
@@ -208,39 +294,11 @@ const DashboardPage: React.FC = () => {
               </Bar>
             </BarChart>
           </ResponsiveContainer>
-        </div>
-
-        {/* Recent alerts */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-300 mb-4">Recent Alerts</h2>
-          {recentAlerts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-48 text-slate-600">
-              <ShieldAlert className="w-10 h-10 mb-2 opacity-30" />
-              <p className="text-sm">No alerts yet</p>
-              <p className="text-xs text-slate-700 mt-1">
-                Alerts will appear here when threats are detected
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2 max-h-48 overflow-y-auto">
-              {recentAlerts.map((a) => (
-                <div
-                  key={a.id}
-                  className={`flex items-center justify-between px-3 py-2 rounded-lg border ${
-                    sevColors[a.severity] || sevColors.low
-                  }`}
-                >
-                  <div>
-                    <p className="text-sm font-medium">{a.type}</p>
-                    <p className="text-xs opacity-70">{a.source}</p>
-                  </div>
-                  <span className="text-xs">{a.time}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        )}
       </div>
+
+      {/* Live threat feed (top threats + recent flows) */}
+      <LiveThreatFeed flows={flows} isConnected={isConnected} />
     </div>
   );
 };

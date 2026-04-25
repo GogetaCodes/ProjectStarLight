@@ -27,6 +27,7 @@ from api import flow_routes
 from api import threat_intel_routes
 from api import ml_routes
 from api import llm_routes
+from api import websocket_routes  # REM-004
 from ml.explainability_engine import ExplainabilityEngine
 from llm.narrative_generator import NarrativeGenerator
 from llm.manifest import verify_manifest_from_env
@@ -241,6 +242,9 @@ app.include_router(ml_routes.router)
 app.include_router(llm_routes.router)
 llm_routes.set_narrative_generator(narrative_generator)
 
+# Register WebSocket fan-out for live flows (REM-004)
+app.include_router(websocket_routes.router)
+
 
 # ============================================================================
 # Request/Response Models
@@ -378,12 +382,38 @@ async def readyz() -> JSONResponse:
     ``depends_on: condition: service_healthy`` for the frontend. A 503 here
     keeps traffic away from a half-initialized backend.
     """
-    checks: Dict[str, str] = {}
+    checks: Dict[str, Any] = {}
     ok = True
 
     checks["models_loaded"] = "ok" if _models_loaded else "pending"
     if not _models_loaded:
         ok = False
+
+    # REM-004: Surface per-class readiness so the frontend Model Health
+    # widget can warn the operator about classes that auto-route to
+    # UNKNOWN (REM-006). Failures here are non-fatal — readiness is
+    # gated by ``models_loaded`` + ``redis``, not by manifest detail.
+    try:
+        if _models_loaded:
+            from ml.model_manager import get_model_manager
+            from ml.contracts import THREAT_CLASSES  # canonical list
+            mgr = get_model_manager()
+            disabled = sorted(
+                set(getattr(mgr, "_undertrained_classes", set()))
+                | set(getattr(mgr, "_zero_sample_classes", set()))
+            )
+            total = len(THREAT_CLASSES)
+            checks["ml_models"] = {
+                "status": "healthy" if not disabled else "degraded",
+                "total_classes": total,
+                "enabled_classes": total - len(disabled),
+                "disabled_class_names": disabled,
+                "enforcement_mode": getattr(
+                    settings, "ENFORCEMENT_MODE", "monitor_only"
+                ),
+            }
+    except Exception as exc:  # pragma: no cover — diagnostic-only
+        checks["ml_models"] = {"status": "error", "detail": type(exc).__name__}
 
     # Redis reachability — fast, bounded failure.
     try:
