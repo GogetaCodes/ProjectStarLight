@@ -106,7 +106,7 @@ LABEL_TO_CLASS_ID: Dict[str, int] = {
     "Shellcode": 3,
     "Generic": 3,             # generic cipher / protocol exploits
     "Fuzzers": 3,             # protocol fuzzing -> exploitation attempts
-    "Worms": 3,               # self-propagating exploitation
+    "Worms": 6,               # self-propagating malware -> lateral movement
     "Backdoor": 5,            # installed C2 channel
     "Backdoors": 5,           # capitalisation variant seen in some splits
 }

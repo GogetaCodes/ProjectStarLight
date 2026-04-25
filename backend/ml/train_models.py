@@ -120,6 +120,32 @@ def _train_unsw(pipeline: ModelTrainingPipeline, data_dir: str) -> List[str]:
     return src
 
 
+def _train_combined(
+    pipeline: ModelTrainingPipeline,
+    cic_dir: str,
+    unsw_dir: str,
+    output_dir: str,
+    max_rows: Optional[int],
+) -> List[str]:
+    """REM-001d Path B: true single-classifier merge of CIC + UNSW."""
+    csv_paths = _find_csvs(cic_dir)
+    if not csv_paths:
+        raise FileNotFoundError(f"No CICIDS2017 CSVs found in {cic_dir}")
+    merged_csv = os.path.join(output_dir, "_cicids2017_merged.csv")
+    if not (os.path.isfile(merged_csv) and os.path.getsize(merged_csv) > 0):
+        _merge_csvs(csv_paths, merged_csv, max_rows)
+    else:
+        log.info("Reusing existing merged CIC CSV: %s", merged_csv)
+
+    train_csv, test_csv = _resolve_unsw_paths(unsw_dir)
+    pipeline.train_all_combined(merged_csv, train_csv, test_csv)
+    src = [os.path.basename(p) for p in csv_paths]
+    src.append(os.path.basename(train_csv))
+    if test_csv:
+        src.append(os.path.basename(test_csv))
+    return src
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -181,10 +207,8 @@ def main() -> int:
     else:  # combined
         if not os.path.isdir(cic_dir) or not os.path.isdir(unsw_dir):
             log.error("Combined mode needs both --cic-dir and --unsw-dir present"); return 2
-        log.info("=== Stage 1/2: CICIDS2017 ===")
-        sources += _train_cicids(pipeline, cic_dir, args.output_dir, cap)
-        log.info("=== Stage 2/2: UNSW-NB15 (overwrites classifier) ===")
-        sources += _train_unsw(pipeline, unsw_dir)
+        log.info("=== Combined mode: true CIC+UNSW merge (single classifier) ===")
+        sources = _train_combined(pipeline, cic_dir, unsw_dir, args.output_dir, cap)
 
     elapsed = time.time() - start
     log.info("Training complete in %.1fs", elapsed)
