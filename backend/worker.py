@@ -72,6 +72,13 @@ class InferenceWorker:
         self._scored = 0
         self._errors = 0
         self._started_at = time.time()
+        # REM-003: response engine + enforcer are constructed eagerly so a
+        # cold-start flow gets a decision on the very first XREADGROUP
+        # batch (no lazy-init drift between the worker and the API).
+        # Both are duck-typed so unit tests can substitute fakes.
+        self._response_engine = None
+        self._enforcer = None
+        self._init_response_pipeline()
 
     # ── Setup ──────────────────────────────────────────────────────
     def _connect_redis(self) -> redis.Redis:
@@ -116,6 +123,29 @@ class InferenceWorker:
         except Exception as exc:  # noqa: BLE001 — degrade to ACK-only if load fails
             logger.exception("Failed to load ML models; worker will ACK without scoring: %s", exc)
             self._mgr = None
+
+    def _init_response_pipeline(self) -> None:
+        """REM-003: build the response engine + enforcement driver.
+
+        Failure here MUST NOT prevent the worker from running — flows
+        will still be scored and cached; enforcement just becomes a
+        no-op (effectively monitor_only). All paths are wrapped so a
+        misconfigured ENFORCEMENT_MODE or a missing pyroute2 cannot
+        keep the worker from ACKing the stream.
+        """
+        try:
+            from response.engine import AdaptiveResponseEngine
+            self._response_engine = AdaptiveResponseEngine()
+        except Exception:  # noqa: BLE001
+            logger.exception("response_engine_init_failed; decisions disabled")
+            self._response_engine = None
+
+        try:
+            from enforcement import build_enforcer_from_settings
+            self._enforcer = build_enforcer_from_settings(settings)
+        except Exception:  # noqa: BLE001
+            logger.exception("enforcer_init_failed; falling back to no-op enforcement")
+            self._enforcer = None
 
     # ── Scoring ────────────────────────────────────────────────────
     @staticmethod
@@ -172,6 +202,12 @@ class InferenceWorker:
             "dst_ip": flow_dict["dst_ip"],
         }
 
+        # REM-003: decide() once per scored flow, then hand to the
+        # configured enforcer. The decision is persisted on ``compact`` so
+        # the API can read it from cache without re-deciding on every
+        # paginated dashboard refresh (which would re-fire enforcement).
+        self._decide_and_enforce(entry_id, flow_dict, compact)
+
         try:
             assert self._redis is not None
             pipe = self._redis.pipeline(transaction=False)
@@ -191,6 +227,78 @@ class InferenceWorker:
         except Exception as exc:  # noqa: BLE001
             self._errors += 1
             logger.debug("Cache write failed for %s: %s", entry_id, exc)
+
+    def _decide_and_enforce(
+        self,
+        entry_id: str,
+        flow_dict: Dict[str, Any],
+        compact: Dict[str, Any],
+    ) -> None:
+        """REM-003: invoke the response engine + enforcer for one flow.
+
+        Mutates ``compact`` in place to record the decision (so it lands
+        in Redis alongside the score) and the enforcement result. Never
+        raises — every fault is logged and swallowed so the worker keeps
+        ACKing the stream.
+        """
+        if self._response_engine is None and self._enforcer is None:
+            return
+
+        src = flow_dict["src_ip"]
+        dst = flow_dict["dst_ip"]
+        sp = int(flow_dict.get("src_port", 0))
+        dp = int(flow_dict.get("dst_port", 0))
+        proto = str(flow_dict.get("protocol", "UNKNOWN")).lower() or "unknown"
+        flow_key = f"{src}:{sp}->{dst}:{dp}:{proto}"
+        classification_val = compact["classification"]
+        confidence = compact["confidence"]
+
+        decision = None
+        if self._response_engine is not None:
+            try:
+                decision = self._response_engine.decide(
+                    flow_key,
+                    classification=classification_val,
+                    confidence=confidence,
+                    threat_intel_match=False,
+                )
+                compact["response_action"] = decision.action.value
+                compact["response_severity"] = decision.severity.value
+                compact["response_reason"] = decision.reason
+                compact["response_source"] = decision.source
+            except Exception:  # noqa: BLE001
+                self._errors += 1
+                logger.exception("decide_failed flow=%s", flow_key)
+                decision = None
+
+        # Only enforce if we have an actual decision; ALLOW is a no-op for
+        # every driver but we still emit the audit row so operators can
+        # see "yes the engine considered this flow".
+        if decision is None or self._enforcer is None:
+            return
+
+        try:
+            from enforcement import EnforcementRequest
+            request = EnforcementRequest(
+                action=decision.action.value,
+                severity=decision.severity.value,
+                flow_key=flow_key,
+                src_ip=src,
+                dst_ip=dst,
+                src_port=sp,
+                dst_port=dp,
+                protocol=proto,
+                reason=decision.reason,
+                source=decision.source,
+            )
+            result = self._enforcer.enforce(request)
+            compact["enforcement_mode"] = result.mode.value
+            compact["enforcement_enforced"] = bool(result.enforced)
+            compact["enforcement_success"] = bool(result.success)
+            compact["enforcement_reason"] = result.reason
+        except Exception:  # noqa: BLE001
+            self._errors += 1
+            logger.exception("enforce_failed flow=%s", flow_key)
 
     # ── Main loop ──────────────────────────────────────────────────
     def _publish_metrics(self) -> None:

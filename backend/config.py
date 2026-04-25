@@ -99,6 +99,14 @@ class Settings(BaseSettings):
     OTX_REQUEST_TIMEOUT_SECONDS: int = int(os.getenv("OTX_REQUEST_TIMEOUT_SECONDS", "10"))
     OTX_MAX_CONCURRENT_REQUESTS: int = int(os.getenv("OTX_MAX_CONCURRENT_REQUESTS", "5"))
 
+    # Enforcement (REM-003) — driver selection. ``monitor_only`` is the
+    # safe default; deployments must explicitly opt into ``inline`` or
+    # ``syslog`` once they have observed FPR for ≥ 24h.
+    ENFORCEMENT_MODE: str = os.getenv("ENFORCEMENT_MODE", "monitor_only")
+    IPTABLES_AUTO_EXPIRE: int = int(os.getenv("IPTABLES_AUTO_EXPIRE", "3600"))
+    SYSLOG_SERVER: str = os.getenv("SYSLOG_SERVER", "")
+    SYSLOG_PORT: int = int(os.getenv("SYSLOG_PORT", "514"))
+
     class Config:
         env_file = ".env"
         extra = "ignore"

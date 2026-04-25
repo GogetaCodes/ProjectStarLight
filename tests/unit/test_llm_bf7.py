@@ -141,6 +141,42 @@ class TestNarrativeGenerator:
         with pytest.raises(TypeError):
             gen.generate({"not": "a context"})  # type: ignore[arg-type]
 
+    @pytest.mark.asyncio
+    async def test_generate_async_falls_back_to_template(self):
+        # REM-011: async path must be observably equivalent to the sync one
+        # when Ollama is unreachable — non-blocking failure that preserves
+        # the schema contract.
+        gen = NarrativeGenerator(
+            ollama_url="http://127.0.0.1:1",
+            model_name="test-model",
+            timeout_seconds=0.1,
+        )
+        ctx = ThreatContext(
+            flow_key="1.2.3.4:1234-5.6.7.8:443/TCP",
+            threat_type="RECONNAISSANCE",
+            confidence=0.5,
+            ensemble_score=0.6,
+            recommended_action="MONITOR",
+            top_features=["dst_port_entropy"],
+            behavioral_alerts=[],
+            mitre_techniques=["T1046"],
+            payload_malicious_probability=None,
+            telemetry={},
+        )
+        response = await gen.generate_async(ctx)
+        assert response.severity in ALLOWED_SEVERITIES
+        assert response.recommended_action in ALLOWED_ACTIONS
+        assert gen.last_backend == "template"
+        assert gen.last_latency_ms is not None
+        await gen.aclose()
+
+    @pytest.mark.asyncio
+    async def test_generate_async_rejects_non_context(self):
+        gen = NarrativeGenerator(ollama_url="http://127.0.0.1:1", timeout_seconds=0.1)
+        with pytest.raises(TypeError):
+            await gen.generate_async({"not": "a context"})  # type: ignore[arg-type]
+        await gen.aclose()
+
     def test_build_threat_context_sanitizes(self):
         expl = {
             "ensemble_threat_score": 0.71,

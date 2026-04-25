@@ -751,6 +751,8 @@ async def list_flows(
                         }
                     except Exception:
                         pass
+                else:
+                    cached = None
 
                 # Post-ML classification filter / score filter.
                 if classification and classification.lower() != classification_val.lower():
@@ -777,7 +779,20 @@ async def list_flows(
                 resp_reason: Optional[str] = None
                 resp_severity: Optional[str] = None
                 resp_source: Optional[str] = None
-                re_engine = _get_response_engine()
+                # REM-003: prefer the cached decision the worker wrote
+                # alongside the score. Re-deciding here would not only
+                # double-fire the audit log but, in inline mode, would
+                # cause the enforcer to add duplicate iptables rules on
+                # every dashboard refresh. The worker is now the single
+                # site of decide()+enforce(); this endpoint is a pure
+                # read of the cached row.
+                if cached and cached.get("response_action"):
+                    resp_action = cached.get("response_action")
+                    resp_reason = cached.get("response_reason")
+                    resp_severity = cached.get("response_severity")
+                    resp_source = cached.get("response_source")
+
+                re_engine = _get_response_engine() if not resp_action else None
                 if re_engine:
                     flow_key_for_decision = f"{src}:{sp}->{dst}:{dp}:{proto}"
                     try:

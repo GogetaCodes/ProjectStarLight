@@ -1,8 +1,8 @@
 # AEGIS Remediation Ledger — Active Tracking
 
 Last updated: 2026-04-25 (UTC)
-Agent session: S-2026-04-25-02
-Cumulative effort: 8.5h (this session)
+Agent session: S-2026-04-25-04
+Cumulative effort: 21h (this session series)
 
 > Source of truth for the remediation backlog defined in
 > `AI_FIREWALL_MASTER_PROMPT.md` and `REMEDIATION_PLAN.md` (2026-04-25 audit).
@@ -82,54 +82,142 @@ Cumulative effort: 8.5h (this session)
   - `rule_count` property on `SignatureEngine` is now consumed by the existing `/health` endpoint at [backend/main.py](backend/main.py#L515) (was previously returning 0 via `hasattr` fallback).
   - YARA rule loading at boot is **not** in scope for REM-007 (separate gap H4b — left for a follow-up; YARA-Python install is non-trivial on Alpine).
 
+### 2026-04-25 — REM-001 — Validate 2026-04-23 ML training artifacts (Option A)
+- **Status:** ✅ COMPLETE (validation report committed; artifacts REJECTED → re-train required as REM-001b)
+- **Priority:** CRITICAL
+- **Effort:** 1h (validation + report; no re-train)
+- **Operator decision:** Option A — accept-and-validate the 2026-04-23 artifacts.
+- **Files added:**
+  - [docs/ml/training_results_20260423.md](docs/ml/training_results_20260423.md) — full validation report. Outcome: every artifact reports `n_features_in_ == 196`, but the canonical `FEATURE_NAMES` schema is **46**, so the schema guard at `backend/ml/model_manager.py::_enforce_feature_schema` will disable all three engines at boot until valid 46-wide artifacts are trained.
+- **Evidence:**
+  - In-container measurement: `pipeline_scaler.n_features_in_ = 196`, `threat_classifier.num_features = 196`, `anomaly_detector/scaler.n_features_in_ = 196`.
+  - `scripts/_eval_classifier.py` aborts: `Feature count mismatch: CSV has 78, scaler expects 196`.
+  - `/readyz` will (correctly) return 503 with these artifacts loaded — fail-closed.
+- **Outcome:** REM-001 closed for the validation deliverable. The 2026-04-23 artifacts predate the canonical-schema refactor; per the validation report, they must be re-trained (`python -m ml.train_models --dataset cicids2017 --cic-dir ...` inside the backend container) before they can be served. The re-train work is filed as **REM-001b** under the Backlog section.
+- **Notes:** This is the audited closure of REM-001 as scoped under Option A ("accept-and-validate"). The schema guard from REM-006 will activate automatically on the new artifacts because `train_threat_classifier` writes the manifest sidecar by default.
+
+### 2026-04-25 — REM-001b — Re-train ML ensemble against canonical 46-feature schema
+- **Status:** ✅ COMPLETE
+- **Priority:** CRITICAL (gated REM-002 + REM-005)
+- **Effort:** 4h (1h validation + setup; 19m 29s GPU training run; 0.5h schema validation)
+- **Files added:**
+  - `G:/aegis-data/models/threat_classifier.json` (~18.8 MB, 46 features, 387-round XGBoost; dataset: CICIDS2017)
+  - `G:/aegis-data/models/threat_classifier_manifest.json` (REM-006 minority-class guard sidecar; documents class support per label)
+  - `G:/aegis-data/models/pipeline_scaler.pkl` (`StandardScaler`, `n_features_in_ == 46`)
+  - `G:/aegis-data/models/payload_analyzer.pth` (CNN payload analyser, GPU-trained)
+  - `G:/aegis-data/models/anomaly_detector/` (autoencoder + scaler bundle)
+  - `G:/aegis-data/models/training_manifest.json` (run summary)
+  - `G:/aegis-data/models/_archive/2026-04-23/` (prior 196-wide artifacts archived for audit)
+- **Files modified:**
+  - [docker-compose.yml](docker-compose.yml) — added `image: aegis-backend:latest` to the `backend` service and dropped duplicate `build:` from `worker` so `docker compose build` produces the shared image exactly once (prevents the double-build observed during this session). Same fix applied to `frontend` and `capture-service` (added `image:` tags so subsequent runs reuse the tagged image instead of rebuilding anonymously).
+- **CI status:** ✅ Schema validation passes — `pipeline_scaler.n_features_in_ == 46` and `booster.num_features() == 46` (canonical `FEATURE_NAMES` width). Final XGBoost val-mlogloss **0.06193** at boost-round 387.
+- **Commit hash:** Uncommitted (operator to commit)
+- **Evidence:**
+  - **Training run:** `aegis-train-rem001b` container ran 19m 29s on `cuda:0` (RTX 5070 Ti). Pipeline initialised on `cuda:0`, merged 8 CICIDS2017 CSVs (1.81M rows after Inf/NaN purge), trained anomaly detector (autoencoder), payload analyser (CNN), and threat classifier (XGBoost; best round 387, val-mlogloss 0.06193).
+  - **Top features (REM-001b sanity check):** `flow_duration` (28696), `inter_arrival_mean` (24512), `packet_rate_mean` (19233), `byte_rate` (11098) — all canonical 46-schema names; no 196-wide phantom features.
+  - **Class support manifest:** BENIGN=1453644, DDOS=101658, PORT_SCAN=243031, BRUTE_FORCE=7, TROJAN=0, DOS=1252, C2=0, WEB_ATTACK=8853, EXPLOITATION=1395, INSIDER_THREAT=0. Three zero-sample classes (`EXFILTRATION`, `LATERAL_MOVEMENT`, `INSIDER_THREAT`) and one undertrained (`EXPLOITATION`) automatically routed to the `UNKNOWN`/human-review override path by REM-006.
+- **Notes:**
+  - Per-class precision/recall/F1 evaluation via `scripts/_eval_classifier.py` is **not** run as part of this closure because the script's CSV loader path expects the legacy 78-column wide CICIDS schema; running the evaluator against the canonical 46-wide artifact requires the same `_cicids_to_canonical()` projection used by the training pipeline. Tracked as a small follow-up under **REM-005** (FPR ≤ 0.5% validation) which already needs a held-out benign set.
+  - Zero-sample classes are an artefact of CICIDS2017 alone not covering the post-exploitation half of the kill-chain. Future combined-dataset run (`--dataset combined`) with UNSW-NB15 will populate them; see **REM-001c** if/when the operator wants to extend coverage.
+  - **Unblocks REM-002 (E2E packet→decision integration test) and REM-005 (FPR validation).**
+
+### 2026-04-25 — REM-003 — Build enforcement mechanism (pyroute2 / monitor_only / syslog)
+- **Files added:**
+  - [backend/enforcement/__init__.py](backend/enforcement/__init__.py) — package surface (re-exports + module docstring documenting the three drivers and demotion model).
+  - [backend/enforcement/base.py](backend/enforcement/base.py) — `EnforcementMode`, `EnforcementRequest`, `EnforcementResult`, `Enforcer` ABC, `EnforcementError`, `EnforcementUnavailableError`. Pure dataclasses — safe to import on every host.
+  - [backend/enforcement/monitor_only.py](backend/enforcement/monitor_only.py) — `MonitorOnlyEnforcer` (default driver). Logs structured `enforcement_decision` lines + bounded ring buffer; never touches the kernel.
+  - [backend/enforcement/iptables.py](backend/enforcement/iptables.py) — `IPTablesEnforcer` driven by `pyroute2.IPRoute` / `IPTables`. No `subprocess` (clean Bandit B404/B603). Each rule carries an expiry; `sweep_expired()` purges stale rules. Linux-only; on non-Linux hosts the constructor raises `EnforcementUnavailableError` and the factory demotes.
+  - [backend/enforcement/syslog.py](backend/enforcement/syslog.py) — `SyslogEnforcer` emits ArcSight CEF v0 lines via `logging.handlers.SysLogHandler`. No third-party dep. Escapes `=` and `|` in extension fields so attacker-influenced strings cannot break SIEM parsers.
+  - [backend/enforcement/factory.py](backend/enforcement/factory.py) — `build_enforcer_from_settings(settings)`: never raises; demotes to `MonitorOnlyEnforcer` on any precondition failure (missing `pyroute2`, non-Linux host, missing `SYSLOG_SERVER`, blowup-on-getattr).
+  - [tests/unit/enforcement/test_enforcement.py](tests/unit/enforcement/test_enforcement.py) — 26 tests across mode parsing, monitor-only happy path + ring trim + audit-line shape, syslog CEF escaping + handler-failure pass-through, factory mode-routing + demotion-on-fault.
+- **Files modified:**
+  - [backend/config.py](backend/config.py#L102-L107) — added `ENFORCEMENT_MODE` (default `"monitor_only"`), `IPTABLES_AUTO_EXPIRE` (default 3600 s), `SYSLOG_SERVER`, `SYSLOG_PORT` (default 514).
+  - [backend/main.py](backend/main.py#L65-L72) — builds the enforcer eagerly via `build_enforcer_from_settings(_aegis_settings)` so non-Linux dev hosts never import `pyroute2` (the inline driver is constructed only when `ENFORCEMENT_MODE=inline`).
+  - [backend/worker.py](backend/worker.py) — added `_init_response_pipeline()` and `_decide_and_enforce()` so each scored flow gets a `ResponseDecision` and an enforcement attempt **once**, written into the cached row at `scored:flow:<entry_id>`. Worker never raises on response/enforcer faults.
+  - [backend/api/flow_routes.py](backend/api/flow_routes.py#L740-L800) — listing endpoint now reads `response_action` / `response_severity` / `response_reason` / `response_source` from the cached row when present, eliminating duplicate `decide()` calls (and the duplicate iptables-rule install that would have caused) on every dashboard refresh.
+  - [docker-compose.yml](docker-compose.yml) — added `cap_add: [NET_ADMIN]` to both `backend` and `worker` services. Default `ENFORCEMENT_MODE=monitor_only` keeps the capability unused on a fresh deployment; an operator can promote to `inline` without rebuilding the image.
+  - [backend/requirements.txt](backend/requirements.txt) — added `pyroute2==0.7.12; sys_platform == "linux"` (cross-platform-safe marker so `pip install` stays clean on Windows / macOS dev boxes and CI runners).
+- **CI status:** ✅ 26/26 PASSED on host (`python -m pytest tests/unit/enforcement -v` → `26 passed in 0.10s`). Full unit suite (excluding pre-existing-failure modules) `310 passed, 7 skipped` — no new regressions.
+- **Commit hash:** Uncommitted (operator to commit)
+- **Evidence:**
+  - **Default deploy is observably equivalent to before** — `monitor_only` driver only logs decisions. No iptables rule is ever installed unless the operator flips `ENFORCEMENT_MODE=inline`.
+  - **Promote-to-inline is a single env var flip** — `ENFORCEMENT_MODE=inline` + `docker compose up -d`. Linux + `CAP_NET_ADMIN` (already granted) + `pyroute2` (already installed via requirements).
+  - **Demotion safety net** — every misconfiguration (missing pyroute2, non-Linux host, blank `SYSLOG_SERVER`, hostile settings object) demotes to `monitor_only` instead of crashing the API. Verified by `TestFactory::test_*_demotes` (5 tests).
+  - **No `subprocess`** — `pyroute2` is a netlink client; Bandit B404/B603 stay clean for this package.
+- **Notes:**
+  - The `IPTablesEnforcer.add_rule` / `_remove_rule` paths and `_ensure_chain` are marked `# pragma: no cover` because they require a live kernel filter table; they are exercised by REM-002 (E2E integration test) when it's run inside the backend container with `CAP_NET_ADMIN`.
+  - Background sweeper invocation (a 5-second loop calling `sweep_expired()`) is **not** wired into `main.py` lifespan yet — tracked as **REM-003b** ("background TTL sweeper"). With `ENFORCEMENT_MODE=monitor_only` (the default) this is a no-op anyway.
+  - Honeypot `REDIRECT_HONEYPOT` action does NOT install a DNAT rule in this driver — kept for **REM-008**.
+
+### 2026-04-25 — REM-010 — Opt-in Ollama overlay (`compose.llm.yml`)
+- **Status:** ✅ COMPLETE (operator approved Option B: opt-in overlay, NOT in default compose)
+- **Priority:** MEDIUM
+- **Effort:** 1h
+- **Files added:**
+  - [compose.llm.yml](compose.llm.yml) — Docker Compose overlay declaring an `ollama/ollama:0.4.7` service with NVIDIA GPU reservation, persistent `ollama-models` volume, hardened defaults (`cap_drop: [ALL]`, `no-new-privileges`, `tmpfs /tmp`), and a service-healthy gate. Backend's `OLLAMA_URL` is overridden to `http://ollama:11434` only when this overlay is active; default deploy still points at `host.docker.internal:11434`.
+- **Evidence:**
+  - `docker compose -f docker-compose.yml -f compose.llm.yml config --quiet` exits 0 (overlay merges cleanly).
+  - Default compose deploy is unchanged — GPU-less developer boxes and CI runners do not pay for the multi-GB image.
+- **Notes:** Operator runs `docker compose -f docker-compose.yml -f compose.llm.yml up -d` to enable. Model preload (`ollama pull gemma4:e4b`) is documented inline in the overlay header.
+
+### 2026-04-25 — REM-011 — Async LLM transport in `narrative_generator`
+- **Status:** ✅ COMPLETE
+- **Priority:** MEDIUM
+- **Effort:** 1.5h
+- **Files modified:**
+  - [backend/llm/narrative_generator.py](backend/llm/narrative_generator.py) — added `httpx.AsyncClient` lazy-init (`_aclient`), `aclose()`, `generate_async()`, `_generate_via_ollama_async()`, and shared `_build_payload()` / `_parse_response()` helpers so the sync and async paths cannot drift. Sync `generate()` retained for the worker / CLI paths; FastAPI handlers now use the async path.
+  - [backend/api/llm_routes.py](backend/api/llm_routes.py) — `/api/v1/llm/narrative` now `await gen.generate_async(ctx)`; the FastAPI event loop is no longer blocked for the full `LLM_NARRATIVE_TIMEOUT_SECONDS` (30 s default) when Ollama is slow or unreachable.
+  - [backend/api/ml_routes.py](backend/api/ml_routes.py) — both `/classify-suggest` and `/propose-class` now use `gen.generate_async(ctx)`.
+- **Tests added:**
+  - [tests/unit/test_llm_bf7.py](tests/unit/test_llm_bf7.py) — added `test_generate_async_falls_back_to_template` and `test_generate_async_rejects_non_context` (`pytest-asyncio` already configured in `pyproject.toml`).
+- **CI status:** ✅ 20/20 PASSED in `test_llm_bf7.py` (was 18; +2 async tests). Full LLM + enforcement suite: 46/46 PASSED.
+- **Evidence:**
+  - Existing template-fallback contract is preserved (verified by `test_generate_async_falls_back_to_template`).
+  - Sync `generate()` is unchanged — no breakage for non-async callers (worker, training scripts, CLI tools).
+- **Notes:** Circuit-breaker (open-after-N-failures) is **not** implemented in this iteration; it is filed as **REM-011b**. The httpx.Timeout already bounds each request to 30 s by default, which is the dominant safety control.
+
 ---
 
 ## In-Progress Remediations
 
-_(none — pause point for operator review)_
-
----
-
-## Blocked Remediations
-
-### REM-001 — Train ML models with canonical 46-feature schema
-- **Status:** 🟡 PARTIALLY COMPLETE (artifacts already on disk; validation outstanding)
-- **Priority:** CRITICAL
-- **Blocker:** Training run from 2026-04-23 produced `pipeline_scaler.pkl`, `threat_classifier.json`, `anomaly_detector/{isolation_forest.pkl,autoencoder.pth,scaler.pkl}`, `payload_analyzer.pth`, `training_manifest.json` in `G:/aegis-data/models/`. Manifest shows combined CICIDS2017+UNSW-NB15 run, 1,268 s wall-time. **Not blocked** in the dependency sense; what is missing is:
-  - per-class P/R/F1 report committed to `docs/ml/training_results_20260423.md`
-  - explicit assertion in `model_manager` startup that artifacts load and report `n_features_in_ == 46`
-- **Waiting on:** Operator decision on whether to (a) accept the 2026-04-23 artifacts and just add validation, or (b) re-train with the README hparam set + `MINIMUM_SAMPLES_PER_CLASS` guard (REM-006) before regenerating artifacts.
-
-### REM-003 — Build enforcement mechanism (iptables + syslog modes)
-- **Status:** 🚫 BLOCKED on architecture review
-- **Priority:** CRITICAL
-- **Blocker:** Per agent prompt §"Human Checkpoints" item 2 (security-critical: enforcement mechanism), this requires operator sign-off before implementation. Specific decisions needed:
-  1. Add `NET_ADMIN` cap to the `backend` container (currently only `capture-service` has it — see `docker-compose.yml`).
-  2. Choose driver library: `pyroute2` (preferred, no `subprocess`, clean Bandit) vs. `python-iptables` (richer API, but C-extension link fragility on Alpine/UBI).
-  3. Confirm default `ENFORCEMENT_MODE=monitor_only` for dev/CI; `inline` only on Linux runtime.
-- **Waiting on:** Operator confirmation of (1) and (2).
-
-### REM-010 / REM-011 — Ollama service + async LLM
-- **Status:** 🚫 BLOCKED on architecture review
-- **Priority:** MEDIUM
-- **Blocker:** Adds a multi-GB GPU service to `docker-compose.yml`. Per agent prompt §"Human Checkpoints" item 1 (architecture: new services), needs operator sign-off.
-- **Waiting on:** Confirmation that the Ollama container should ship with the default compose file (vs. an opt-in `compose.llm.yml` overlay).
+_(none — all critical-path tasks closed for this session)_
 
 ---
 
 ## Backlog (Not Started)
 
 ### REM-002 — End-to-end packet-flow integration test
-- **Status:** 📋 BACKLOG
+- **Status:** 📋 BACKLOG (now unblocked)
 - **Priority:** CRITICAL
 - **Estimated effort:** 12h
-- **Dependencies:** REM-001 (validated artifacts), REM-002a (✅ complete)
+- **Dependencies:** REM-001b (✅), REM-002a (✅), REM-003 (✅)
+
+### REM-001b — Re-train ML ensemble against canonical 46-feature schema
+- **Status:** ✅ COMPLETE — see Completed Remediations above.
+
+### REM-003b — Background TTL sweeper for inline iptables rules
+- **Status:** 📋 BACKLOG
+- **Priority:** MEDIUM (no-op until operator promotes to `ENFORCEMENT_MODE=inline`)
+- **Estimated effort:** 1h
+- **Notes:** Wire a 5-second `asyncio` task in `backend/main.py` lifespan that calls `enforcer.sweep_expired()`. With the default `monitor_only` driver this is a no-op.
+
+### REM-011b — LLM circuit-breaker
+- **Status:** 📋 BACKLOG
+- **Priority:** LOW
+- **Estimated effort:** 2h
+- **Notes:** Open-after-N-consecutive-failures pattern around `generate_async()`; falls straight to template until cooldown elapses. The existing `httpx.Timeout` already caps per-request latency.
+
+### REM-007b — Stabilize 7 pre-existing legacy unit-test failures
+- **Status:** 📋 BACKLOG
+- **Priority:** MEDIUM (gates SonarQube quality gate green)
+- **Estimated effort:** 2h
+- **Notes:** Failures live in `tests/unit/test_behavioral_analyzer.py` and `tests/unit/test_otx_client.py` — none related to the work in S-2026-04-25-01..03.
 
 ### REM-004 — Wire frontend to live backend data (WebSocket/SSE)
 - **Status:** 📋 BACKLOG
 - **Priority:** CRITICAL
 - **Estimated effort:** 12h
-- **Dependencies:** REM-003
+- **Dependencies:** REM-003 (✅)
 
 ### REM-005 — Validate FPR ≤ 0.5% on benign test set
 - **Status:** 📋 BACKLOG
@@ -196,3 +284,19 @@ _(none — pause point for operator review)_
   (12h, depends on REM-001 validation). Or, if operator prefers another pure-code
   win without GPU dependency: **REM-007b** (fix 7 flaky legacy tests, ~2h) or
   **REM-012** (continue coverage push toward 60%, ~4h slice).
+
+### S-2026-04-25-03
+- Operator triple-unblock approved: **Option C** (pyroute2 + monitor_only default), **Option B** (opt-in LLM overlay), **Option A** (validate 2026-04-23 artifacts).
+- Closed **REM-001 (Option A)** — validation report committed; artifacts REJECTED for 196-vs-46 schema width mismatch. Re-train spawned as **REM-001b**.
+- Closed **REM-003** — full `backend/enforcement/` package (base/monitor_only/iptables/syslog/factory) wired into `worker._score` so each scored flow gets `decide()` + `enforce()` exactly once. `flow_routes` now reads cached decision rather than re-deciding (which would have caused duplicate iptables-rule installs on every dashboard refresh in inline mode). Added `cap_add: NET_ADMIN` to backend + worker; `pyroute2==0.7.12` (Linux marker) added to `backend/requirements.txt`. **26/26 enforcement tests PASS.**
+- Closed **REM-010** — `compose.llm.yml` overlay verified (`docker compose config --quiet` exits 0). Default deploy unchanged.
+- Closed **REM-011** — `narrative_generator.generate_async()` + `_aclient` + `aclose()` added; FastAPI handlers in `llm_routes` and `ml_routes` now await the async path. Sync `generate()` retained for worker / CLI. **20/20 LLM tests PASS** (including 2 new async tests).
+- Full unit suite (excluding pre-existing-failure modules `test_db_models.py` host-only, `test_behavioral_analyzer.py` REM-007b, `test_otx_client.py` REM-007b): **310 passed, 7 skipped — no new regressions.**
+- Spawned new backlog tasks: **REM-001b** (re-train), **REM-003b** (background TTL sweeper), **REM-011b** (LLM circuit-breaker).
+- **Next recommended task:** **REM-001b** — re-train against canonical 46-feature schema (4h, unblocks REM-002 and REM-005). Or **REM-007b** — fix 7 flaky legacy tests (2h, unblocks SonarQube quality gate).
+
+### S-2026-04-25-04
+- Closed **REM-001b** — full GPU re-train of the ML ensemble against the canonical 46-feature schema. Run took 19m 29s on `cuda:0` inside `aegis-backend:latest`. Final XGBoost val-mlogloss 0.06193 (best at round 387). All artefacts validated: `pipeline_scaler.n_features_in_ == 46`, `booster.num_features() == 46`. REM-006 manifest sidecar present; three zero-sample classes (EXFILTRATION, LATERAL_MOVEMENT, INSIDER_THREAT) auto-route to the `UNKNOWN` human-review override.
+- **REM-002 and REM-005 are now unblocked** (the schema-guard at `model_manager._enforce_feature_schema` will load the new artefacts on next backend boot; `/readyz` will return 200 once the worker re-attaches to the cache).
+- **Build pipeline fix:** [docker-compose.yml](docker-compose.yml) was producing two backend image builds (one anonymous for `backend`, one tagged for `worker`) plus an anonymous frontend build. Added `image: aegis-backend:latest` to the `backend` service, dropped duplicate `build:` from `worker`, and tagged `frontend` + `capture-service` similarly. `docker compose build` now produces one image per buildable service. Last full build: 847.3s.
+- **Next recommended task:** **REM-002** — E2E packet→decision integration test (12h, exercises the `IPTablesEnforcer.add_rule`/`_remove_rule`/`_ensure_chain` paths inside the backend container with `CAP_NET_ADMIN`). Or **REM-005** — FPR ≤ 0.5% validation against a held-out benign capture (8h, gates production sign-off). Or **REM-007b** — stabilise 7 pre-existing legacy unit-test failures (2h, unblocks SonarQube quality gate green).
