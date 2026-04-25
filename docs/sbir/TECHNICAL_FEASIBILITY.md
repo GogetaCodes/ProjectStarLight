@@ -16,7 +16,7 @@ AEGIS (Adaptive Ensemble Guard with Intelligent Sensing) is an AI-powered networ
 | Component | Status | Evidence |
 |-----------|--------|----------|
 | **5-Engine ML Ensemble** | ✅ Complete | Anomaly (IF+AE), Threat Classifier (XGBoost), Payload Analyzer (CNN+BiLSTM+Attn), Behavioral Analyzer (Graph), Signature Engine (Snort/YARA) |
-| **Real-time Packet Capture** | ✅ Complete | Scapy-based with cross-platform interface autodetection, 47-feature extraction per flow |
+| **Real-time Packet Capture** | ✅ Complete | Scapy-based with cross-platform interface autodetection, 46-feature canonical extraction per flow (FEATURE_NAMES in backend/ml/contracts.py) |
 | **Adaptive Response Engine** | ✅ Complete | Decision hierarchy: Policy → ThreatIntel → FailClosed → Signature → ML, with honeypot routing |
 | **Threat Intelligence** | ✅ Complete | AlienVault OTX integration with IOC caching, decay scoring, offline fallback |
 | **SHAP Explainability** | ✅ Complete | Global feature importance + local per-prediction explanations |

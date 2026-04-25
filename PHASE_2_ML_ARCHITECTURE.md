@@ -310,7 +310,7 @@ class ThreatFeatures:
 
 ```python
 def extract_threat_features(flow: NetworkFlow) -> np.ndarray:
-    """Extract all 50 features from flow for XGBoost."""
+    """Extract all 46 canonical features (FEATURE_NAMES) from flow for XGBoost."""
 
     features = []
 

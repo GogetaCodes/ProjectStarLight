@@ -741,3 +741,355 @@ async def classify_suggest(
         latency_ms=(_time.perf_counter() - start) * 1000.0 + llm_latency,
         timestamp=datetime.now(timezone.utc).isoformat(),
     )
+
+
+# ── Novel-Class Proposal ────────────────────────────────────────────────────
+# The firewall does NOT create new THREAT_CLASSES autonomously — the canonical
+# taxonomy in backend/ml/contracts.py is enforced by CI (Master Prompt FIX 4)
+# and the LLM guardrail (Master Prompt §5) forbids autonomous schema mutation.
+#
+# What this endpoint DOES do:
+#   1. Accept a batch of recent flows the caller suspects are novel.
+#   2. Filter to candidates that look out-of-distribution: high anomaly score
+#      AND low top-1 classifier confidence.
+#   3. Cluster the candidates in autoencoder latent space (DBSCAN).
+#   4. For each cluster: compute the nearest existing THREAT_CLASS (from
+#      member-weighted top-3 classifier output), summarise shared
+#      top-contributing features, and generate a plain-language rationale
+#      via the LLM (Ollama with deterministic template fallback).
+#   5. Produce a DETERMINISTIC candidate name of the form
+#      ``NOVEL_VARIANT_OF_<NEAREST_CLASS>`` — the LLM does not invent names.
+#
+# The response is explicitly marked ``requires_human_approval=True`` and the
+# proposal is not persisted anywhere. Approving a proposal is a
+# human-in-the-loop workflow: operator edits contracts.py, retrains, bumps
+# the artifact version.
+
+class ProposeClassRequest(BaseModel):
+    """Batch of flows to evaluate for novel-class proposal."""
+
+    flows: List[FlowAnalysisRequest] = Field(
+        ...,
+        min_length=4,
+        max_length=500,
+        description=(
+            "Flows to analyse. Must contain at least 4 records so DBSCAN has "
+            "enough samples to form a core. Bound at 500 to keep the latency "
+            "budget under a few seconds even on CPU fallback."
+        ),
+    )
+    anomaly_threshold: float = Field(
+        0.7,
+        ge=0.0,
+        le=1.0,
+        description="Minimum ensemble anomaly score to treat a flow as candidate.",
+    )
+    confidence_threshold: float = Field(
+        0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Maximum classifier top-1 confidence to treat a flow as candidate. "
+            "High-confidence classifications are excluded because they already "
+            "fit an existing class."
+        ),
+    )
+    cluster_eps: float = Field(
+        0.6, gt=0.0, le=5.0, description="DBSCAN neighborhood radius (latent space)."
+    )
+    cluster_min_samples: int = Field(
+        4, ge=2, le=50, description="Minimum members to form a cluster core."
+    )
+
+
+class ProposedClassCandidate(BaseModel):
+    """A single novel-class proposal surfaced to the operator."""
+
+    candidate_id: str = Field(..., description="Deterministic per-request cluster id.")
+    proposed_name: str = Field(
+        ...,
+        description=(
+            "Deterministic name: NOVEL_VARIANT_OF_<NEAREST_EXISTING_CLASS>. "
+            "The LLM does not mutate the canonical taxonomy."
+        ),
+    )
+    nearest_existing_class: str
+    member_count: int
+    member_flow_keys: List[str]
+    mean_anomaly_score: float
+    mean_classifier_confidence: float
+    cohesion: float = Field(
+        ...,
+        description=(
+            "1 / (1 + mean pairwise latent distance). 1.0 = perfectly tight, "
+            "0 = dispersed. Clusters with cohesion < 0.3 should be ignored."
+        ),
+    )
+    top_discriminative_features: List[Dict] = Field(
+        ...,
+        description=(
+            "Canonical feature names with the largest mean value across the "
+            "cluster, sorted descending."
+        ),
+    )
+    llm_rationale: str = Field(
+        ...,
+        description="Plain-language explanation of why this cluster looks novel.",
+    )
+    llm_backend: str
+    confidence: float = Field(
+        ..., ge=0.0, le=1.0, description="Heuristic proposal confidence."
+    )
+
+
+class ProposeClassResponse(BaseModel):
+    flows_submitted: int
+    flows_considered: int  # flows that passed the anomaly/confidence gate
+    noise_points: int
+    candidates: List[ProposedClassCandidate]
+    existing_taxonomy: List[str]
+    requires_human_approval: bool = True
+    notice: str = (
+        "AEGIS does not modify the canonical threat taxonomy autonomously. "
+        "Approving a proposal is a human-in-the-loop workflow: append the new "
+        "class to backend/ml/contracts.py::THREAT_CLASSES, retrain, and bump "
+        "the model artifact version."
+    )
+    timestamp: str
+
+
+def _flow_request_to_dict(flow: FlowAnalysisRequest) -> Dict:
+    return {
+        "src_ip": flow.src_ip,
+        "dst_ip": flow.dst_ip,
+        "src_port": flow.src_port,
+        "dst_port": flow.dst_port,
+        "protocol": flow.protocol,
+        "duration": flow.duration,
+        "packets": flow.packets,
+        "bytes": flow.total_bytes,
+        "payload_forward": flow.payload_forward,
+        "payload_reverse": flow.payload_reverse,
+        "tcp_flags": flow.tcp_flags,
+        "timestamp": datetime.now(timezone.utc).timestamp(),
+    }
+
+
+def _mean_pairwise_distance(emb) -> float:
+    """Mean pairwise Euclidean distance across the rows of ``emb``."""
+    import numpy as _np
+
+    if emb.shape[0] < 2:
+        return 0.0
+    # Vectorised: ||a - b||_2 via broadcast. O(n^2) is fine — n <= 500.
+    diffs = emb[:, None, :] - emb[None, :, :]
+    dists = _np.sqrt((diffs * diffs).sum(axis=-1))
+    # Exclude the diagonal.
+    n = dists.shape[0]
+    total = dists.sum() - _np.trace(dists)
+    return float(total / max(n * (n - 1), 1))
+
+
+@router.post("/propose-class", response_model=ProposeClassResponse)
+async def propose_class(
+    request: ProposeClassRequest,
+    api_key: str = Depends(get_api_key),
+) -> ProposeClassResponse:
+    """Propose novel threat-class candidates from a batch of suspect flows.
+
+    This endpoint is advisory only — see the module-level comment above for
+    the human-in-the-loop approval path. It never writes to disk, never
+    alters :mod:`backend.ml.contracts`, and never issues firewall actions.
+    """
+    import numpy as _np
+    from ml.contracts import THREAT_CLASS_NAMES
+
+    manager = get_model_manager()
+    if manager.anomaly_detector is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Anomaly detector is not loaded. Train with "
+                "`python -m ml.train_models` before requesting class proposals."
+            ),
+        )
+
+    # ---- Step 1: score every submitted flow and build candidate pool ----
+    flow_dicts: List[Dict] = [_flow_request_to_dict(f) for f in request.flows]
+    candidate_indices: List[int] = []
+    candidate_anomaly: List[float] = []
+    candidate_confidence: List[float] = []
+    candidate_top_class: List[str] = []
+    candidate_flow_keys: List[str] = []
+    for idx, fd in enumerate(flow_dicts):
+        try:
+            score = manager.score_flow(fd)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("propose-class: scoring skipped for flow %d: %s", idx, exc)
+            continue
+        scores = score.get("scores") or {}
+        anomaly = (scores.get("anomaly") or {}).get("ensemble_score")
+        classification = scores.get("classification") or {}
+        conf = float(classification.get("confidence") or 0.0)
+        pred = classification.get("predicted_class") or "BENIGN"
+        if anomaly is None:
+            continue
+        if float(anomaly) < request.anomaly_threshold:
+            continue
+        if conf > request.confidence_threshold:
+            continue
+        candidate_indices.append(idx)
+        candidate_anomaly.append(float(anomaly))
+        candidate_confidence.append(conf)
+        candidate_top_class.append(str(pred))
+        candidate_flow_keys.append(score.get("flow_key") or f"flow-{idx}")
+
+    if len(candidate_indices) < request.cluster_min_samples:
+        return ProposeClassResponse(
+            flows_submitted=len(request.flows),
+            flows_considered=len(candidate_indices),
+            noise_points=0,
+            candidates=[],
+            existing_taxonomy=list(THREAT_CLASS_NAMES),
+            timestamp=datetime.now(timezone.utc).isoformat(),
+        )
+
+    # ---- Step 2: extract canonical features and cluster in latent space ----
+    feature_matrix = _np.stack(
+        [manager.extract_flow_features(flow_dicts[i]) for i in candidate_indices]
+    )
+    try:
+        labels, embeddings = manager.anomaly_detector.cluster_latent(
+            feature_matrix,
+            eps=request.cluster_eps,
+            min_samples=request.cluster_min_samples,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("propose-class clustering failed: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Latent-space clustering failed",
+        )
+
+    noise_points = int((labels == -1).sum())
+    unique_labels = sorted({int(l) for l in labels if l >= 0})
+
+    # ---- Step 3: summarise each cluster and generate LLM rationale ----
+    from llm.contracts import ThreatContext
+    from llm.prompt_guard import sanitize_scalar
+    from api import llm_routes as _llm_routes
+
+    try:
+        gen = _llm_routes._get_generator()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("propose-class LLM unavailable, using template: %s", exc)
+        gen = None
+
+    candidates: List[ProposedClassCandidate] = []
+    for cluster_id in unique_labels:
+        mask = labels == cluster_id
+        member_idx_local = _np.where(mask)[0]
+        member_emb = embeddings[mask]
+        member_features = feature_matrix[mask]
+
+        # Nearest existing class = mode of members' top-1 classifier prediction.
+        top_classes = [candidate_top_class[i] for i in member_idx_local]
+        nearest = max(set(top_classes), key=top_classes.count)
+        # Keep the canonical naming scheme: SCREAMING_SNAKE_CASE, prefix NOVEL_.
+        proposed_name = f"NOVEL_VARIANT_OF_{sanitize_scalar(nearest).upper()}"
+
+        mean_anom = float(_np.mean([candidate_anomaly[i] for i in member_idx_local]))
+        mean_conf = float(_np.mean([candidate_confidence[i] for i in member_idx_local]))
+        member_keys = [candidate_flow_keys[i] for i in member_idx_local]
+
+        # Cohesion: compress mean pairwise latent distance into [0, 1].
+        mean_dist = _mean_pairwise_distance(member_emb)
+        cohesion = float(1.0 / (1.0 + mean_dist))
+
+        # Top discriminative features = cluster feature means, sorted by magnitude.
+        from ml.contracts import FEATURE_NAMES as _FN
+
+        feat_means = member_features.mean(axis=0)
+        order = _np.argsort(-_np.abs(feat_means))[:5]
+        top_feats = [
+            {"feature": _FN[int(i)], "mean_value": float(feat_means[int(i)])}
+            for i in order
+        ]
+
+        # LLM rationale — reuse the existing ThreatContext/NarrativeGenerator so
+        # the prompt-injection guard and schema validator apply unchanged.
+        rationale = ""
+        backend_name = "template"
+        if gen is not None:
+            try:
+                ctx = ThreatContext(
+                    flow_key=f"cluster-{cluster_id}",
+                    threat_type=proposed_name,
+                    confidence=max(0.0, min(1.0, 1.0 - mean_conf)),  # novelty ~ 1-confidence
+                    ensemble_score=mean_anom,
+                    recommended_action="MONITOR",
+                    top_features=[f["feature"] for f in top_feats],
+                    behavioral_alerts=[],
+                    mitre_techniques=[],
+                    payload_malicious_probability=None,
+                    telemetry={
+                        "cohesion": cohesion,
+                        "member_count": float(len(member_idx_local)),
+                        "mean_anomaly_score": mean_anom,
+                    },
+                )
+                narrative = gen.generate(ctx)
+                rationale = narrative.summary
+                backend_name = gen.last_backend or "template"
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("propose-class LLM fallback for cluster %d: %s", cluster_id, exc)
+
+        if not rationale:
+            rationale = (
+                f"Cluster of {int(len(member_idx_local))} flows with mean anomaly "
+                f"{mean_anom:.2f} and low classifier confidence ({mean_conf:.0%}). "
+                f"Nearest existing class is {nearest}. Dominant features: "
+                + ", ".join(f["feature"] for f in top_feats[:3])
+                + ". Flows do not fit any known class and may represent a "
+                "novel variant or an emerging threat pattern."
+            )
+
+        # Proposal confidence: combine cohesion, novelty (1-conf), anomaly level.
+        # Bound to [0,1]; gated below a minimum to discourage spurious proposals.
+        novelty = 1.0 - mean_conf
+        proposal_confidence = float(
+            max(0.0, min(1.0, 0.5 * cohesion + 0.3 * novelty + 0.2 * mean_anom))
+        )
+
+        if cohesion < 0.3:
+            # Skip dispersed clusters — they do not represent a coherent class.
+            continue
+
+        candidates.append(
+            ProposedClassCandidate(
+                candidate_id=f"cluster-{cluster_id}",
+                proposed_name=proposed_name,
+                nearest_existing_class=nearest,
+                member_count=int(len(member_idx_local)),
+                member_flow_keys=member_keys,
+                mean_anomaly_score=mean_anom,
+                mean_classifier_confidence=mean_conf,
+                cohesion=cohesion,
+                top_discriminative_features=top_feats,
+                llm_rationale=rationale,
+                llm_backend=backend_name,
+                confidence=proposal_confidence,
+            )
+        )
+
+    # Highest-confidence proposals first.
+    candidates.sort(key=lambda c: c.confidence, reverse=True)
+
+    return ProposeClassResponse(
+        flows_submitted=len(request.flows),
+        flows_considered=len(candidate_indices),
+        noise_points=noise_points,
+        candidates=candidates,
+        existing_taxonomy=list(THREAT_CLASS_NAMES),
+        timestamp=datetime.now(timezone.utc).isoformat(),
+    )

@@ -45,7 +45,7 @@ const TrafficPage: React.FC = () => {
   const [sortCol, setSortCol] = useState<keyof FlowEntry>('timestamp');
   const [sortAsc, setSortAsc] = useState(false);
   const [page, setPage] = useState(1);
-  const [pageSize] = useState(50);
+  const [pageSize] = useState(100);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);

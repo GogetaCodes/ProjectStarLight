@@ -48,7 +48,7 @@ When ML inference is unavailable (GPU failure, queue exhaustion, model corruptio
 **Prior Art:** Online learning systems (streaming ML) are vulnerable to model poisoning — attackers can influence the training data by generating specific traffic patterns. Existing IDS systems either don't learn online (Snort, Suricata) or learn without adversarial safeguards (academic prototypes).
 
 **AEGIS Innovation:** Combines online learning capability with multiple adversarial robustness protections:
-- **Feature validation**: Range checks on all 47 features reject statistical impossibilities
+- **Feature validation**: Range checks on all 46 canonical features reject statistical impossibilities
 - **Anomaly detection on feature vectors**: Isolation forest screens inputs before training ingestion
 - **Human-in-the-loop**: Predictions below 0.6 confidence enter a review queue — no auto-training on uncertain samples
 - **PSI drift detection**: Detects when feature distributions shift (potential data poisoning) before retraining triggers

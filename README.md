@@ -2,12 +2,16 @@
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
 **Technology Readiness Level: TRL 4–5** (technology validated / component validation in lab)
-**Current State: Code-complete architecture with security hardening; ML models not yet trained**
+**Current State: Code-complete architecture with security hardening; canonical 46-feature ML pipeline retraining in progress (Apr 2026)**
 
 AI-powered network firewall with 5-engine ML ensemble design, Snort/YARA signature
 detection, Ed25519-signed audit chains, and a React 18 + Vite 5 operator dashboard.
-The architecture is code-complete and security-hardened; ML model weights have not yet
-been trained and the LLM narrative layer operates in template-fallback only.
+The architecture is code-complete and security-hardened. ML artifacts are governed
+by a canonical **46-feature schema** ([`backend/ml/contracts.py`](backend/ml/contracts.py))
+enforced at both training time and load time — artifacts whose scaler / booster
+feature count disagrees with `NUM_FEATURES` are disabled on startup with a
+one-shot warning, preventing the 50-vs-196 shape mismatches seen in earlier drafts.
+The LLM narrative layer operates in template-fallback when Ollama is unreachable.
 
 ---
 
@@ -42,7 +46,7 @@ Claims in earlier documentation about trained models, published F1 scores, and
 
 | Gap | Operational Impact | Path Forward |
 |-----|-------------------|--------------|
-| **No trained ML model artifacts** | System cannot make threat decisions; `/readyz` returns 503 | Run training pipeline against CICIDS2017 (see [Training the Models](#training-the-models)) |
+| **No trained ML model artifacts (canonical schema)** | System cannot make threat decisions; `/readyz` returns 503 | Training run-of-record in progress (Apr 2026) against CICIDS2017 with the canonical 46-feature projection — see [Training the Models](#training-the-models) |
 | **LLM integration in fallback-only mode** | Narrative generator always uses deterministic templates; Ollama not connected | Stand up Ollama + Gemma 3B/7B, re-run `tests/sbir/evaluate_llm.py` in live mode |
 | **14.48% test coverage** | ML pipeline, signature engine, and capture paths are largely untested | Target ≥60% before Phase II gate |
 | **TrainingData/ and GeneratedLabelledFlows/ are empty** | No supplemental training data | Generate or procure |
@@ -64,7 +68,7 @@ Claims in earlier documentation about trained models, published F1 scores, and
 | Bandit LOW severity | 29 | `assert` statements and subprocess usage |
 | Open SonarQube issues | 6 pre-existing | `packet_capture.py` cognitive complexity, `config.py` S7504 |
 | Frontend npm audit (prod deps) | **0 HIGH/CRITICAL** | `npm audit --omit=dev --audit-level=high` |
-| **Trained model artifacts on disk** | **0** | No `.pkl`, `.pt`, `.joblib`, `.onnx` files found |
+| **Trained model artifacts on disk** | **in progress** | `pipeline_scaler.pkl` + `payload_analyzer.pth` + `threat_classifier.json` + `anomaly_detector/` regenerating under the canonical 46-feature schema (Apr 2026 retrain) |
 | SBIR LLM evaluation mode | **fallback** | Ollama unreachable; latency KPIs auto-skipped |
 | LLM TTFT P50 (fallback) | 4,091 ms | vs. 400 ms threshold — 10× over budget |
 | LLM TTFT P95 (fallback) | 4,467 ms | vs. 1,200 ms threshold — 3.7× over budget |
@@ -230,12 +234,24 @@ curl http://localhost:8000/readyz
 
 ### Training the Models
 
-Two-stage supervised training: Stage 1 on CICIDS2017, Stage 2 fine-tune on
-UNSW-NB15. Stage 2 uses balanced per-class sample weights + tuned XGBoost
-hyperparameters (`max_depth=10`, `learning_rate=0.05`, `min_child_weight=2`,
-`subsample=0.85`, `colsample_bytree=0.85`, `reg_lambda=1.5`, 1200 rounds /
-75-round early-stopping patience) to address the minority-class collapse
-seen on a uniform run.
+Single-stage supervised training on CICIDS2017 (UNSW-NB15 Stage-2 fine-tune
+optional). The pipeline projects the 78 raw CICIDS columns down to the
+**46 canonical features** declared in [`backend/ml/contracts.py`](backend/ml/contracts.py)
+(`FEATURE_NAMES` / `NUM_FEATURES`) so the scaler, XGBoost booster, and live
+flow extractor all agree on dimensionality. `MLModelManager._enforce_feature_schema()`
+refuses to load artifacts whose `scaler.n_features_in_` or
+`booster.num_features()` disagrees with `NUM_FEATURES` and emits a one-shot
+`ARTIFACT DISABLED — feature-schema mismatch` WARN; this closes the historical
+50-vs-196 runtime shape errors.
+
+The model manager is a process-wide singleton (`get_model_manager()`, double-
+checked locking) shared by `api/ml_routes.py`, `api/flow_routes.py`, and the
+FastAPI lifespan loader — **do not instantiate `MLModelManager()` directly**.
+
+Balanced per-class sample weights + tuned XGBoost hparams (`max_depth=10`,
+`learning_rate=0.05`, `min_child_weight=2`, `subsample=0.85`,
+`colsample_bytree=0.85`, `reg_lambda=1.5`, 1200 rounds / 75-round early-stop)
+address the minority-class collapse seen on a uniform-weight run.
 
 Any operator-labeled flows persisted to `$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl`
 whose `feature_vector` length matches the current training dimensionality are
@@ -244,8 +260,12 @@ merged in automatically, with the 1–5 plain-terms trust tier translated to a
 See [`_merge_operator_labeled_rows`](backend/ml/training_pipeline.py).
 
 ```bash
-# Container path:
-docker exec -it aegis-backend python -m ml.train_models \
+# Container path (single-stage CICIDS2017 — current run-of-record):
+docker compose exec backend python -m ml.train_models \
+  --output-dir /var/lib/aegis/models
+
+# Two-stage CIC + UNSW (optional):
+docker compose exec backend python -m ml.train_models \
   --dataset combined \
   --cic-dir /data/cicids2017 \
   --unsw-dir /data/unsw-nb15 \
@@ -257,6 +277,23 @@ python -m backend.ml.train_models \
   --cic-dir  "G:/aegis-data/datasets/cicids2017" \
   --unsw-dir "G:/aegis-data/datasets/unsw-nb15" \
   --output-dir "G:/aegis-data/models"
+```
+
+**Post-training verification:**
+
+```powershell
+# Confirm every artifact advertises the canonical 46 features
+docker compose exec backend python -c "import joblib; s=joblib.load('/var/lib/aegis/models/pipeline_scaler.pkl'); print('scaler:', s.n_features_in_)"
+docker compose exec backend python -c "import xgboost as xgb; b=xgb.Booster(); b.load_model('/var/lib/aegis/models/threat_classifier.json'); print('booster:', b.num_features())"
+
+# Hot-reload the ensemble, then verify /readyz and that no schema-guard WARN fires
+docker compose restart backend
+curl.exe http://localhost:8000/readyz
+docker compose logs --tail=80 backend | Select-String "Anomaly detector|Threat classifier|schema|disabled"
+
+# Restore capture and run the unit + SBIR suite
+docker compose start capture-service
+docker compose exec backend pytest tests/unit tests/sbir -q
 ```
 
 The pipeline loads and cleans both datasets, drops Inf/NaN, applies balanced +
