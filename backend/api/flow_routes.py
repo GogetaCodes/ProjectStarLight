@@ -425,6 +425,11 @@ class FlowAnalysis(BaseModel):
     # Response action from the adaptive response engine
     response_action: Optional[str] = None
     response_reason: Optional[str] = None
+    # Provenance: which engine arm produced the decision
+    # (POLICY / SIGNATURE / THREAT_INTEL / ML / FAIL_CLOSED) and the
+    # mapped CVSS-style severity (NONE/LOW/MEDIUM/HIGH/CRITICAL).
+    response_severity: Optional[str] = None
+    response_source: Optional[str] = None
     # Computed metrics
     packet_rate: float
     byte_rate: float
@@ -768,22 +773,43 @@ async def list_flows(
                 if otx_data.reclassification_hint:
                     classification_val = otx_data.reclassification_hint
 
-                resp_action = None
-                resp_reason = None
+                resp_action: Optional[str] = None
+                resp_reason: Optional[str] = None
+                resp_severity: Optional[str] = None
+                resp_source: Optional[str] = None
                 re_engine = _get_response_engine()
                 if re_engine:
+                    flow_key_for_decision = f"{src}:{sp}->{dst}:{dp}:{proto}"
                     try:
+                        # ``AdaptiveResponseEngine.decide`` takes a positional
+                        # ``flow_key`` and returns a ``ResponseDecision``
+                        # *dataclass* — not a dict. The previous call passed
+                        # ``src_ip=/dst_ip=/dst_port=`` (not parameters of
+                        # ``decide``) and then read ``decision.get("action")``,
+                        # which always raised ``TypeError`` and was swallowed
+                        # at DEBUG. Net effect: ``response_action`` was
+                        # silently ``None`` on every flow row. Audit fix —
+                        # see REMEDIATION_LEDGER.md REM-002a.
                         decision = re_engine.decide(
+                            flow_key_for_decision,
                             classification=classification_val,
                             confidence=score,
-                            src_ip=src,
-                            dst_ip=dst,
-                            dst_port=dp,
+                            threat_intel_match=bool(
+                                otx_data.src_is_known_attacker
+                                or otx_data.dst_is_known_attacker
+                            ),
                         )
-                        resp_action = decision.get("action")
-                        resp_reason = decision.get("reason")
-                    except Exception as re_err:
-                        logger.debug(f"Response engine decision skipped: {re_err}")
+                        resp_action = decision.action.value
+                        resp_reason = decision.reason
+                        resp_severity = decision.severity.value
+                        resp_source = decision.source
+                    except Exception:
+                        # ``logger.exception`` (not ``debug``) so future
+                        # regressions of this call site are loud, not silent.
+                        logger.exception(
+                            "Response engine decision failed for flow=%s",
+                            flow_key_for_decision,
+                        )
 
                 analysis = FlowAnalysis(
                     flow_id=entry_id,
@@ -815,6 +841,8 @@ async def list_flows(
                     otx=otx_data,
                     response_action=resp_action,
                     response_reason=resp_reason,
+                    response_severity=resp_severity,
+                    response_source=resp_source,
                     packet_rate=round(total_pkts / max(dur, 0.001), 2),
                     byte_rate=round(total_bytes / max(dur, 0.001), 2),
                     avg_pkt_size_fwd=round(bs / max(pkts_s, 1), 1),

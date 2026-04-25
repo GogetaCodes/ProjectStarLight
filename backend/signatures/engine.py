@@ -164,6 +164,51 @@ class SignatureEngine:
         self.custom_rules: List[Dict] = []
         self.logger = logging.getLogger(__name__)
 
+    def load_snort_rules_from_directory(self, directory: str, pattern: str = "*.rules") -> int:
+        """
+        Discover and load all Snort/Suricata rule files under *directory*.
+
+        Files are read non-recursively (one level deep is the standard layout
+        for Snort Community / Emerging Threats releases). Parsing errors on
+        individual lines are logged but do not abort the load — this is
+        critical at boot, where one malformed community rule must not keep
+        the engine offline.
+
+        Returns the number of rules successfully loaded.
+        """
+        # Local import keeps the parser an internal implementation detail of
+        # the signatures package and avoids a circular import at module load.
+        from signatures.snort_parser import parse_rules_files
+        from glob import glob
+        import os.path
+
+        if not os.path.isdir(directory):
+            self.logger.warning(
+                "snort_rules_dir_missing path=%s — engine will start with 0 rules", directory
+            )
+            return 0
+
+        files = sorted(glob(os.path.join(directory, pattern)))
+        if not files:
+            self.logger.info("snort_rules_dir_empty path=%s pattern=%s", directory, pattern)
+            return 0
+
+        parsed = parse_rules_files(files)
+        loaded = self.load_snort_rules(parsed)
+        self.logger.info(
+            "snort_rules_loaded count=%d files=%d directory=%s", loaded, len(files), directory
+        )
+        return loaded
+
+    @property
+    def rule_count(self) -> int:
+        """Total enabled rules across every detector arm — exposed for /readyz."""
+        return (
+            sum(1 for r in self.snort_rules if r.enabled)
+            + len(self.yara_rules)
+            + sum(1 for r in self.custom_rules if r.get("enabled", True))
+        )
+
     def load_snort_rules(self, rules_list: List[Dict]) -> int:
         """
         Load Snort/Suricata rules from list of parsed rule dicts.
