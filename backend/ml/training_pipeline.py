@@ -18,7 +18,12 @@ import torch
 from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
 from .payload_analyzer import PayloadAnalysisEngine
-from .contracts import FEATURE_NAMES, NUM_FEATURES
+from .contracts import (
+    FEATURE_NAMES,
+    NUM_FEATURES,
+    MINIMUM_SAMPLES_PER_CLASS,
+    compute_class_support,
+)
 from config import gpu_manager
 
 logger = logging.getLogger(__name__)
@@ -681,6 +686,47 @@ class ModelTrainingPipeline:
         # Save
         clf_path = os.path.join(self.output_dir, 'threat_classifier.json')
         classifier.save(clf_path)
+
+        # ----------------------------------------------------------------
+        # REM-006: Per-class support manifest.
+        # We persist the class histogram of the *training* labels (after
+        # operator-merge, before sample-weighting) next to the artifact so
+        # ``MLModelManager`` can refuse to classify into any class with
+        # support < MINIMUM_SAMPLES_PER_CLASS at inference time. This is
+        # the only honest answer for classes 4/6/9 (zero CICIDS examples)
+        # and class 3 (11 Heartbleed examples) until UNSW-NB15 Stage 2 or
+        # operator labels fill them in.
+        # ----------------------------------------------------------------
+        try:
+            support = compute_class_support(y_train)
+            support_meta = {
+                "minimum_samples_per_class": MINIMUM_SAMPLES_PER_CLASS,
+                "class_support": support["support"],
+                "undertrained_classes": support["undertrained_classes"],
+                "zero_sample_classes": support["zero_sample_classes"],
+                "total_train_rows": int(len(y_train)),
+            }
+            manifest_path = os.path.join(
+                self.output_dir, "threat_classifier_manifest.json"
+            )
+            with open(manifest_path, "w", encoding="utf-8") as fh:
+                json.dump(support_meta, fh, indent=2)
+            if support["undertrained_classes"] or support["zero_sample_classes"]:
+                logger.warning(
+                    "Per-class support guard active: undertrained=%s zero=%s "
+                    "(threshold=%d). Inference will return UNKNOWN for these "
+                    "classes until support is met.",
+                    support["undertrained_classes"],
+                    support["zero_sample_classes"],
+                    MINIMUM_SAMPLES_PER_CLASS,
+                )
+            else:
+                logger.info(
+                    "All %d classes meet support threshold (≥%d).",
+                    len(support["support"]), MINIMUM_SAMPLES_PER_CLASS,
+                )
+        except Exception as e:  # noqa: BLE001 — manifest is advisory; don't fail training
+            logger.warning("Could not write threat_classifier_manifest.json: %s", e)
 
         logger.info("✓ Threat classifier training complete")
         return classifier

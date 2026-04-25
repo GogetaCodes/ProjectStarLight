@@ -93,6 +93,18 @@ async def lifespan(app: FastAPI):
         _models_loaded = False
         logger.exception("ML model load failed; /readyz will remain 503: %s", exc)
 
+    # REM-007: load Snort/Suricata rules from disk so the signature engine is
+    # not silently empty at boot. Failures here are non-fatal — we still want
+    # the ML arm to come up — but every empty load is logged loudly so ops
+    # can see it on /api/v1/signatures/stats.
+    try:
+        from config import settings as _settings
+        rules_dir = _settings.SNORT_RULE_PATH
+        loaded = signature_engine.load_snort_rules_from_directory(rules_dir)
+        logger.info("signature_engine_boot rules_loaded=%d directory=%s", loaded, rules_dir)
+    except Exception as exc:  # pragma: no cover — log only, do not crash boot
+        logger.exception("signature_engine_boot_failed: %s", exc)
+
     # BF7: Verify the Ed25519 signature on the LLM weights manifest.
     # Result is attached to app.state so /readyz and /api/v1/llm/status can
     # surface it. Unsigned manifests are tolerated outside production.

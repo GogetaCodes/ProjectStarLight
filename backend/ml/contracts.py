@@ -133,6 +133,67 @@ FEATURE_NAMES: Tuple[str, ...] = (
 NUM_FEATURES: int = len(FEATURE_NAMES)
 
 
+# ---------------------------------------------------------------------------
+# Minority-class safety guard (REM-006)
+# ---------------------------------------------------------------------------
+MINIMUM_SAMPLES_PER_CLASS: int = 100
+"""Per-class floor below which the classifier MUST emit ``UNKNOWN_CLASS_NAME``
+and force human review rather than predict from undertrained probability
+mass.
+
+Rationale: classes 4 (EXFILTRATION), 6 (LATERAL_MOVEMENT) and 9
+(INSIDER_THREAT) have **zero** CICIDS2017 examples; class 3 (EXPLOITATION)
+has only 11 (Heartbleed). With ``compute_sample_weight(class_weight="balanced")``
+the per-row weight on a class with N=11 becomes ≈ ``n_total / (n_classes * 11)``,
+which can dominate gradient updates and produce a model that *appears* to
+learn classes it has never seen. The safe behaviour is to refuse to
+classify into any class whose training support is below this floor and
+escalate to human review."""
+
+
+UNKNOWN_CLASS_NAME: str = "UNKNOWN"
+"""Sentinel label for predictions overridden by the minority-class guard.
+
+This is intentionally not part of ``THREAT_CLASSES`` (which mirrors the
+trained XGBoost ``num_class``); it is an *output-side* sentinel emitted
+by ``MLModelManager`` when the predicted class id is in the manifest's
+``undertrained_classes`` or ``zero_sample_classes`` set."""
+
+
+def compute_class_support(y, *, num_classes: int = NUM_CLASSES) -> Dict[str, list]:
+    """Return per-class support and the under/zero-sampled splits.
+
+    Args:
+        y: Iterable of integer class labels (anything ``np.bincount`` accepts).
+        num_classes: Total number of canonical classes — defaults to the
+            module-level ``NUM_CLASSES`` so callers don't need to pass it.
+
+    Returns:
+        ``{"support": [counts...], "undertrained_classes": [names...],
+        "zero_sample_classes": [names...]}``. ``undertrained_classes`` are
+        classes with ``0 < n < MINIMUM_SAMPLES_PER_CLASS``;
+        ``zero_sample_classes`` are classes with ``n == 0``. Class names
+        come from ``THREAT_CLASSES`` so the manifest is human-readable.
+    """
+    import numpy as np  # local import — keeps contracts.py import-cheap
+
+    counts = np.bincount(np.asarray(y, dtype=np.int64), minlength=num_classes)
+    support = [int(c) for c in counts[:num_classes]]
+    undertrained = [
+        THREAT_CLASSES[i]
+        for i, n in enumerate(support)
+        if 0 < n < MINIMUM_SAMPLES_PER_CLASS
+    ]
+    zero_sample = [
+        THREAT_CLASSES[i] for i, n in enumerate(support) if n == 0
+    ]
+    return {
+        "support": support,
+        "undertrained_classes": undertrained,
+        "zero_sample_classes": zero_sample,
+    }
+
+
 __all__ = [
     "THREAT_CLASSES",
     "THREAT_CLASS_NAMES",
@@ -140,4 +201,7 @@ __all__ = [
     "LABEL_TO_CLASS_ID",
     "FEATURE_NAMES",
     "NUM_FEATURES",
+    "MINIMUM_SAMPLES_PER_CLASS",
+    "UNKNOWN_CLASS_NAME",
+    "compute_class_support",
 ]

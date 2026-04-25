@@ -19,7 +19,11 @@ from .anomaly_detector import AnomalyDetectionEngine
 from .threat_classifier import ThreatClassifier
 from .payload_analyzer import PayloadAnalysisEngine
 from .behavioral_analyzer import BehavioralAnalyzer
-from .contracts import FEATURE_NAMES, NUM_FEATURES
+from .contracts import (
+    FEATURE_NAMES,
+    NUM_FEATURES,
+    UNKNOWN_CLASS_NAME,
+)
 from signatures.engine import SignatureEngine
 from config import gpu_manager, settings
 from integrations.otx_client import get_otx_client
@@ -92,6 +96,14 @@ class MLModelManager:
         self._anomaly_error_logged = False
         self._classifier_error_logged = False
 
+        # REM-006: Per-class support guard. Populated from
+        # ``threat_classifier_manifest.json`` next to the XGBoost artifact;
+        # any predicted class in this set is overridden to UNKNOWN with
+        # ``requires_human_review=True`` instead of being trusted as a
+        # confident classification from undertrained probability mass.
+        self._undertrained_classes: set = set()
+        self._zero_sample_classes: set = set()
+
     @staticmethod
     @contextmanager
     def _cuda_stream_ctx():
@@ -137,6 +149,7 @@ class MLModelManager:
                         use_gpu=gpu_manager.cuda_available and settings.GPU_ENABLED,
                     )
                     logger.info("✓ Threat classifier loaded")
+                    self._load_classifier_manifest()
                 else:
                     logger.warning("Threat classifier model not found")
             except Exception as e:
@@ -220,6 +233,64 @@ class MLModelManager:
                     got, expected,
                 )
                 self.threat_classifier = None
+
+    def _load_classifier_manifest(self) -> None:
+        """Load the per-class support manifest written by the training pipeline.
+
+        REM-006: ``threat_classifier_manifest.json`` is a sidecar next to
+        ``threat_classifier.json`` listing classes whose training support is
+        below ``MINIMUM_SAMPLES_PER_CLASS``. Predictions falling into those
+        classes are overridden to ``UNKNOWN_CLASS_NAME`` at score time
+        rather than trusted as confident classifications from undertrained
+        probability mass.
+
+        Missing or malformed manifest is non-fatal: we log a warning and
+        leave the override sets empty (legacy behaviour preserved).
+        """
+        manifest_path = os.path.join(
+            self.models_dir, "threat_classifier_manifest.json"
+        )
+        if not os.path.exists(manifest_path):
+            logger.warning(
+                "threat_classifier_manifest.json not found at %s — "
+                "minority-class guard inactive. Re-run training to "
+                "regenerate the per-class support manifest.",
+                manifest_path,
+            )
+            self._undertrained_classes = set()
+            self._zero_sample_classes = set()
+            return
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as fh:
+                meta = json.load(fh)
+            self._undertrained_classes = set(
+                meta.get("undertrained_classes", []) or []
+            )
+            self._zero_sample_classes = set(
+                meta.get("zero_sample_classes", []) or []
+            )
+            if self._undertrained_classes or self._zero_sample_classes:
+                logger.warning(
+                    "Minority-class guard active: undertrained=%s zero=%s "
+                    "(threshold=%s). These classes will be overridden to %s "
+                    "with requires_human_review=True at inference time.",
+                    sorted(self._undertrained_classes),
+                    sorted(self._zero_sample_classes),
+                    meta.get("minimum_samples_per_class"),
+                    UNKNOWN_CLASS_NAME,
+                )
+            else:
+                logger.info(
+                    "Minority-class guard: all %d classes meet support threshold.",
+                    len(meta.get("class_support", []) or []),
+                )
+        except Exception as e:  # noqa: BLE001 — manifest is advisory
+            logger.warning(
+                "Could not load threat_classifier_manifest.json (%s); "
+                "minority-class guard inactive.", e,
+            )
+            self._undertrained_classes = set()
+            self._zero_sample_classes = set()
 
     def score_flow(self, flow_dict: Dict) -> Dict:
         """
@@ -619,11 +690,37 @@ class MLModelManager:
             with self._perf_lock:
                 self.inference_times['classifier'].append(inference_time)
 
+            # REM-006: Minority-class guard. If the predicted class has
+            # training support < MINIMUM_SAMPLES_PER_CLASS, refuse to emit
+            # that label — the model is hallucinating from undertrained
+            # probability mass. Force UNKNOWN + human review instead.
+            predicted = result.get('predicted_class')
+            requires_review = False
+            if predicted in self._zero_sample_classes:
+                requires_review = True
+                result = {
+                    **result,
+                    'predicted_class': UNKNOWN_CLASS_NAME,
+                    'original_predicted_class': predicted,
+                    'override_reason': 'zero_sample_class',
+                }
+            elif predicted in self._undertrained_classes:
+                requires_review = True
+                result = {
+                    **result,
+                    'predicted_class': UNKNOWN_CLASS_NAME,
+                    'original_predicted_class': predicted,
+                    'override_reason': 'undertrained_class',
+                }
+
             return {
                 'scores': {
                     'predicted_class': result['predicted_class'],
                     'confidence': result['confidence'],
-                    'top_3': result['top_3_classes']
+                    'top_3': result['top_3_classes'],
+                    'requires_human_review': requires_review,
+                    'original_predicted_class': result.get('original_predicted_class'),
+                    'override_reason': result.get('override_reason'),
                 },
                 'time_ms': inference_time
             }
