@@ -1,8 +1,8 @@
 # AEGIS Remediation Ledger — Active Tracking
 
-Last updated: 2026-04-25 (UTC)
-Agent session: S-2026-04-26-02
-Cumulative effort: 31h (this session series)
+Last updated: 2026-04-26 (UTC)
+Agent session: S-2026-04-26-04
+Cumulative effort: 34h (this session series)
 
 > Source of truth for the remediation backlog defined in
 > `AI_FIREWALL_MASTER_PROMPT.md` and `REMEDIATION_PLAN.md` (2026-04-25 audit).
@@ -212,6 +212,38 @@ _(none — all critical-path tasks closed for this session)_
 
 ---
 
+### REM-013 — Adversarial validation & domain-drift analysis (CICIDS ↔ UNSW)
+- **Status:** ✅ COMPLETE
+- **Priority:** HIGH (diagnostic prerequisite for REM-014/015/016)
+- **Effort:** 3h (script + container run + report)
+- **Files added:**
+  - [scripts/_adversarial_validation.py](scripts/_adversarial_validation.py) — loads CICIDS2017 + UNSW-NB15, projects both via `_cicids_to_canonical()` / `_unsw_to_canonical()`, fits a `RandomForestClassifier(200, min_samples_leaf=20, class_weight='balanced')` on the source-dataset label, reports held-out ROC-AUC + per-feature importances. Sys.path is auto-prepended so it runs in `/app` (container) and `g:/AI Firewall` (host) without `PYTHONPATH` munging.
+  - [docs/ml/adversarial_validation_2026-04-26.md](docs/ml/adversarial_validation_2026-04-26.md) — run-of-record report (200K rows / source, 320K train / 80K test).
+- **Run-of-record:**
+  - **ROC-AUC = 1.0000** (held-out 80K rows, 50/50 balanced) — 🔴 **SEVERE lab bias**, well past the 0.85 mandatory-pruning threshold.
+  - Operator command (host PowerShell):
+    ```powershell
+    docker compose run --rm --no-deps --name aegis-rem013 `
+      -v "G:/AI Firewall/scripts:/app/scripts:ro" `
+      -v G:/aegis-data:/data `
+      -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" `
+      backend `
+      python /app/scripts/_adversarial_validation.py `
+        --cic-dir /data/datasets/cicids2017 `
+        --unsw-dir "/unsw-data/Training and Testing Sets" `
+        --output /data/_adversarial_validation.md `
+        --sample 200000 2>&1 | Tee-Object -FilePath rem013.log
+    ```
+    Wall clock: 28 s (8 CIC CSVs + 2 UNSW CSVs loaded, 200K-per-source projection, RF fit on 320K rows).
+  - **Top 15 lab-bias features (RF importance):** `flow_duration` (0.1911), `packet_size_max` (0.1405), `packet_size_std` (0.1145), `bytes_fwd` (0.0696), `dst_port_well_known` (0.0678), `inter_arrival_mean` (0.0505), `packet_size_min` (0.0391), `payload_size_fwd` (0.0373), `protocol_tcp` (0.0365), `flow_iat_mean` (0.0354), `avg_packet_size` (0.0308), `bytes_total` (0.0173), `packet_size_mean` (0.0172), `tcp_flags_count` (0.0134), `connection_established` (0.0133).
+- **Analyst finding (hand-off to REM-014):** the 1.0000 AUC has **two distinct contributors** which REM-014 must treat differently:
+  1. **Genuine lab-bias features** (real distribution shift between testbeds): `flow_duration`, `bytes_fwd`, `inter_arrival_mean`, `payload_size_fwd`, `protocol_tcp`, `flow_iat_mean`, `avg_packet_size`, `bytes_total`, `packet_size_mean`, `tcp_flags_count`, `connection_established`. Both projections emit non-zero variance for these — `QuantileTransformer` per-feature is the correct tool; pruning would lose threat-detection signal.
+  2. **Projection-artifact features** that `_unsw_to_canonical` zero-fills by construction (`packet_size_max/min/std`, `dst_port_well_known`): the classifier picks them up trivially as "is_unsw" indicators because the UNSW pre-split aggregates do not carry per-packet stddev/min/max or port numbers. **Recommended REM-014 action:** drop these 4 features from `FEATURE_NAMES` (canonical schema 46 → 42); the live extractor's `packet_size_*` aggregates are themselves capture-environment-sensitive (link MTU, OS GSO/TSO), so dropping them helps generalisation to production traffic too.
+- **Acceptance gate (carries into REM-016):** re-running this script on the pruned schema must yield ROC-AUC < 0.65.
+- **Notes:**
+  - PowerShell `Tee-Object` propagates a non-zero exit code (documented in S-2026-04-26-03); validation success is verified by the report file + the printed `ROC-AUC = 1.0000` line, not `$LASTEXITCODE`.
+  - Script intentionally bypasses `_aegis_settings` / GPU init (it only needs sklearn + the projection helpers); the `import torch` pulled transitively from `training_pipeline.py` is harmless but means the script must run inside `aegis-backend` on Windows hosts.
+
 ### 2026-04-25 — REM-001d — UNSW-NB15 canonical 46-feature projection + combined CIC+UNSW training
 - **Status:** ✅ COMPLETE
 - **Priority:** HIGH (closes the REM-001c carry-over and unblocks UNSW-NB15 row-level integration into the canonical pipeline)
@@ -262,6 +294,48 @@ _(none — all critical-path tasks closed for this session)_
 - **Priority:** MEDIUM (last 2/10 zero-sample classes after REM-001d)
 - **Estimated effort:** 8h (4h synthetic generator + 4h red-team capture + label)
 - **Notes:** Neither CICIDS2017 nor UNSW-NB15 contains these kill-chain stages. Options: (a) GAN/SDV-style synthetic flows seeded by MITRE ATT&CK exfil patterns (T1041 / T1567), (b) internal red-team capture against a sandbox honeypot. Until populated, REM-006 will continue to route both classes to `UNKNOWN`/human-review at inference.
+
+### REM-013 — Adversarial validation & domain-drift analysis (CICIDS ↔ UNSW)
+- **Status:** ✅ COMPLETE — see Completed Remediations above (S-2026-04-26-04).
+
+### REM-014 — Canonical schema pruning & robust normalisation
+- **Status:** 📋 BACKLOG
+- **Priority:** HIGH (closes the lab-bias overfitting confirmed by REM-013 → ROC-AUC 1.0000)
+- **Estimated effort:** 4h
+- **Dependencies:** REM-013 (✅)
+- **Notes:** Per the REM-013 analyst hand-off, drop the 4 projection-artifact features `packet_size_max`, `packet_size_std`, `packet_size_min`, `dst_port_well_known` from `FEATURE_NAMES` / `NUM_FEATURES` in [backend/ml/contracts.py](backend/ml/contracts.py) (canonical schema 46 → 42). Update [`_cicids_to_canonical`](backend/ml/training_pipeline.py) and [`_unsw_to_canonical`](backend/ml/training_pipeline.py) to emit the new width and update `_enforce_feature_schema()` accordingly. Replace `StandardScaler` with `sklearn.preprocessing.QuantileTransformer(output_distribution="normal", n_quantiles=10_000)` (or `RobustScaler` if quantile transform is too slow on the merged 3M-row frame) in `train_threat_classifier` so per-feature CDFs are aligned across datasets and dataset-specific tail outliers cannot dominate the scaled space. Re-run the existing 4 `test_unsw_canonical_projection.py` tests + add 2 new tests asserting the pruned width and that scaler output is bounded ‖x‖∞ ≤ ~6 across both source frames. Bump `pipeline_scaler.pkl` version semantically (consumers gated by REM-001b's load-time schema guard will refuse to load mixed-width artefacts — intentional). The 11 *genuine* lab-bias features identified by REM-013 (`flow_duration`, `bytes_fwd`, `inter_arrival_mean`, `payload_size_fwd`, `protocol_tcp`, `flow_iat_mean`, `avg_packet_size`, `bytes_total`, `packet_size_mean`, `tcp_flags_count`, `connection_established`) are **kept** — `QuantileTransformer` aligns their CDFs across datasets and avoids the loss of threat-detection signal that pruning would cause.
+
+### REM-015 — OOD-aware dynamic ensemble re-weighting
+- **Status:** 📋 BACKLOG
+- **Priority:** MEDIUM (mitigates residual cross-dataset gap that REM-014 cannot close on its own)
+- **Estimated effort:** 3h
+- **Dependencies:** REM-001d (✅) — anomaly detector on disk; can land in parallel with REM-013/014
+- **Notes:** The static 35/20/15/15/15 ensemble weights in `ModelManager._ensemble_threat_score()` ([backend/ml/model_manager.py](backend/ml/model_manager.py)) over-trust the XGBoost threat classifier on flows whose feature vector is far outside the CICIDS training distribution. Use the autoencoder reconstruction error from `AnomalyDetectionEngine` as an OOD score: when `recon_error > p95(recon_error_train)` (threshold persisted to `anomaly_detector/anomaly_config.json` at training time), shift weight off the threat classifier (35% → 20%) and onto the anomaly detector (15% → 30%) for that flow. Cap the dynamic shift at ±15 percentage points so signature-engine and behavioural-analyzer arms are never fully starved. Add 3 unit tests in `tests/unit/ml/test_ensemble_ood_reweight.py`: in-distribution flow keeps static weights, OOD flow gets shifted weights, OOD shift is bounded. Document the mechanism in [docs/ml/ensemble_ood_reweighting.md](docs/ml/ensemble_ood_reweighting.md).
+
+### REM-016 — Generalisation re-train & validation run (Phase II sign-off gate)
+- **Status:** 📋 BACKLOG
+- **Priority:** CRITICAL (Phase II sign-off blocker — closes the REM-001d cross-dataset gap)
+- **Estimated effort:** 2h (30m archive, 30m training, 1h validation + ledger)
+- **Dependencies:** REM-013, REM-014, REM-015
+- **Notes:** Archive the current REM-001d run-of-record artefacts to `G:/aegis-data/models/_archive/2026-04-25-rem001d/`, then execute the combined CICIDS2017 + UNSW-NB15 training run with the pruned schema (REM-014) and OOD-aware ensemble (REM-015). Operator command (mirrors REM-001d run-of-record):
+  ```powershell
+  docker compose run --rm --name aegis-train-rem016 `
+    -v G:/aegis-data:/data `
+    -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" `
+    backend `
+    python -m ml.train_models --dataset combined `
+      --cic-dir /data/datasets/cicids2017 `
+      --unsw-dir "/unsw-data/Training and Testing Sets" `
+      --output-dir /data/models 2>&1 | Tee-Object -FilePath training-rem016.log
+  ```
+  **Acceptance criteria:**
+  - Validation accuracy ≥ 0.95 (regression guard against REM-001d's 0.9653).
+  - Validation macro-F1 ≥ 0.70 (regression guard against REM-001d's 0.7184).
+  - **UNSW held-out macro-F1 ≥ 0.85** (Phase II target; up from REM-001d's 0.4845).
+  - REM-013 adversarial-validation AUC re-run on the new feature set: < 0.65 (lab bias substantially reduced).
+  - Zero-sample classes still ≤ 2 (`EXFILTRATION`, `INSIDER_THREAT` — addressed separately by REM-001e).
+
+  If the UNSW held-out macro-F1 ≥ 0.85 gate fails, file **REM-016b** with the residual gap analysis (most likely follow-up: extending REM-014's pruning list, or moving from QuantileTransformer to a per-dataset whitening step under domain-adversarial training à la DANN).
 
 ### REM-002 — End-to-end packet-flow integration test
 - **Status:** 📋 BACKLOG (now unblocked)
@@ -443,3 +517,11 @@ _(none — all critical-path tasks closed for this session)_
 - **README corrected:** the Phase II acceptance row that previously demanded "macro-average F1 ≥ 0.90" has been replaced with honest reporting of the achieved combined metrics (val acc 0.9653 / val macro-F1 0.7184 / cross-dataset macro-F1 0.4845). The ≥0.90 target was a placeholder pre-populated before any training run had occurred.
 - **Spawned no other backlog tasks.** Outstanding Phase II gates: **REM-002** (E2E), **REM-005** (FPR validation), **REM-007b** (legacy test stabilisation), **REM-001e** (last 2 zero-sample classes).
 - **Next recommended task:** **REM-002** — E2E packet→decision integration test (12h) now that the run-of-record artifacts are on disk. Or **REM-005** — FPR ≤ 0.5% validation against a held-out benign capture (8h, gates production sign-off).
+
+### S-2026-04-26-04
+- Closed **REM-013** — adversarial validation script ([scripts/_adversarial_validation.py](scripts/_adversarial_validation.py)) plus run-of-record report ([docs/ml/adversarial_validation_2026-04-26.md](docs/ml/adversarial_validation_2026-04-26.md)). Held-out **ROC-AUC = 1.0000** (200K-per-source, 80/20 stratified), well past the 0.85 mandatory-pruning threshold — confirms the REM-001d cross-dataset macro-F1 gap (0.4845) is dominated by domain drift, not label / sample skew.
+- **Diagnostic split** between genuine lab-bias features (`flow_duration`, `bytes_fwd`, `inter_arrival_mean`, `payload_size_fwd`, `protocol_tcp`, `flow_iat_mean`, `avg_packet_size`, `bytes_total`, `packet_size_mean`, `tcp_flags_count`, `connection_established` — fix with `QuantileTransformer`, do NOT prune) and projection-artifact features (`packet_size_max`, `packet_size_std`, `packet_size_min`, `dst_port_well_known` — UNSW canonicalisation zero-fills these by construction; **prune** in REM-014, taking the canonical schema 46 → 42). Both findings are written into the report and the REM-014 backlog entry.
+- **Acceptance gate added to REM-016:** re-running this script after REM-014/015 lands must yield ROC-AUC < 0.65.
+- **Footgun documented:** running `python /app/scripts/foo.py` inside the backend container puts `/app/scripts` (not `/app`) on `sys.path[0]`, so `import ml.*` fails. Script now self-prepends `/app` and the parent of its own directory to `sys.path` to work in both container and host layouts. PowerShell `Tee-Object` exit-code-propagation footgun confirmed again.
+- **Spawned no new backlog tasks.** Outstanding Phase II gates: **REM-002** (E2E), **REM-005** (FPR validation), **REM-007b** (legacy test stabilisation), **REM-001e** (last 2 zero-sample classes), **REM-014/015/016** (Phase II generalisation chain — now unblocked by REM-013).
+- **Next recommended task:** **REM-014** — schema pruning + `QuantileTransformer` (4h, pure code, unblocks REM-016). Or **REM-002** — E2E test (12h). Or **REM-007b** — stabilise 7 flaky legacy tests (2h, unblocks SonarQube quality gate).

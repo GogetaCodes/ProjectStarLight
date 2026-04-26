@@ -115,14 +115,27 @@ LABEL_TO_CLASS_ID: Dict[str, int] = {
 # ---------------------------------------------------------------------------
 # Engineered feature vector (positional contract with trained artifact)
 # ---------------------------------------------------------------------------
+#
+# REM-014 (2026-04-26) — "Fingerprint Quartet" pruning. The features
+# ``packet_size_max``, ``packet_size_std``, ``packet_size_min``, and
+# ``dst_port_well_known`` were removed from the canonical schema after
+# REM-013 adversarial validation reported held-out ROC-AUC == 1.0000
+# distinguishing CICIDS2017 from UNSW-NB15. The four pruned features were
+# zero-filled by ``_unsw_to_canonical`` (UNSW pre-split aggregates carry
+# neither per-packet stddev/min/max nor port numbers), so they functioned
+# as proxy dataset-identity labels rather than threat-behaviour signal.
+# In production they are also capture-environment-sensitive (link MTU,
+# OS-level GSO/TSO, port allocation policy), so dropping them helps
+# generalisation to live traffic, not just the CIC↔UNSW comparison.
+# Schema width: 46 → 42.
 FEATURE_NAMES: Tuple[str, ...] = (
     "flow_duration", "packet_count", "avg_packet_size", "bytes_total", "byte_rate",
     "packets_fwd", "packets_rev", "bytes_fwd", "bytes_rev", "fwd_rev_ratio",
     "tcp_flags_count", "tcp_syn_count", "tcp_fin_count", "tcp_rst_count",
     "payload_entropy_fwd", "payload_entropy_rev", "payload_size_fwd", "payload_size_rev",
-    "packet_size_mean", "packet_size_std", "packet_size_min", "packet_size_max",
+    "packet_size_mean",
     "inter_arrival_mean", "inter_arrival_std", "packet_rate_mean", "packet_rate_std",
-    "src_port_well_known", "dst_port_well_known", "src_port_ephemeral", "dst_port_ephemeral",
+    "src_port_well_known", "src_port_ephemeral", "dst_port_ephemeral",
     "connection_established", "connection_closed", "connection_reset",
     "urg_flag_count", "psh_flag_count", "ack_flag_count",
     "protocol_tcp", "protocol_udp", "protocol_icmp",
@@ -130,7 +143,20 @@ FEATURE_NAMES: Tuple[str, ...] = (
     "active_time_mean", "idle_time_mean", "flow_iat_mean", "flow_iat_std",
 )
 
+# REM-014 pruned features — kept here as documentation / for downstream
+# code that needs to reject legacy 46-wide artifacts cleanly.
+PRUNED_FEATURES_REM014: Tuple[str, ...] = (
+    "packet_size_std",
+    "packet_size_min",
+    "packet_size_max",
+    "dst_port_well_known",
+)
+
 NUM_FEATURES: int = len(FEATURE_NAMES)
+assert NUM_FEATURES == 42, (
+    f"REM-014 expects NUM_FEATURES == 42, got {NUM_FEATURES}. "
+    f"Update FEATURE_NAMES intentionally and bump model artifact version."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +227,7 @@ __all__ = [
     "LABEL_TO_CLASS_ID",
     "FEATURE_NAMES",
     "NUM_FEATURES",
+    "PRUNED_FEATURES_REM014",
     "MINIMUM_SAMPLES_PER_CLASS",
     "UNKNOWN_CLASS_NAME",
     "compute_class_support",

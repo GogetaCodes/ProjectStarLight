@@ -193,13 +193,37 @@ class MLModelManager:
             logger.error(f"Error loading models: {e}")
             return False
 
-    def _enforce_feature_schema(self) -> None:
-        """Disable any loaded model whose feature width != NUM_FEATURES.
+    # ------------------------------------------------------------------
+    # REM-014: known legacy schema widths. Each entry maps a feature
+    # count seen in artefacts on disk to a human-readable provenance
+    # tag so the operator can see at a glance which generation of the
+    # pipeline produced the rejected file. Keys MUST stay in sync with
+    # the historical ledger entries (REM-001 → 196, REM-001b/d → 46).
+    # ------------------------------------------------------------------
+    _LEGACY_FEATURE_WIDTHS: Dict[int, str] = {
+        196: "REM-001 (pre-canonical pd.get_dummies blowup)",
+        46: "REM-001b/REM-001d (pre-REM-014 fingerprint-quartet schema)",
+    }
 
-        Prevents stale-artifact shape-mismatch errors from flooding the log
-        on every scored flow. When a mismatch is detected we log once at
-        WARN level (with retrain guidance) and set the engine handle to
-        ``None`` so the scoring pipeline skips it cleanly.
+    def _enforce_feature_schema(self) -> None:
+        """Reject any loaded model whose feature width != ``NUM_FEATURES``.
+
+        REM-014 hardening: this guard is the load-time fail-closed boundary
+        between disk artefacts and the inference path. When an engine's
+        expected input width does not equal ``NUM_FEATURES`` (currently 42
+        — see ``backend/ml/contracts.py``) the engine handle is set to
+        ``None`` and a single ``FeatureCountMismatchError`` is logged at
+        ERROR level with explicit provenance for the two known legacy
+        widths (196 = pre-canonical, 46 = pre-fingerprint-pruning).
+
+        Setting the engine to ``None`` is the *correct* fail-closed
+        behaviour: the scoring pipeline's ``_score_classification`` /
+        ``_score_anomaly`` paths short-circuit when the engine handle is
+        absent, and the ensemble falls back to the REM-006 ``UNKNOWN``
+        sentinel with ``requires_human_review=True``. This is preferable
+        to attempting to score with a stale-schema model (which would
+        either raise per-row shape errors and flood the log, or — worse —
+        silently produce predictions on the wrong feature semantics).
         """
         expected = NUM_FEATURES
 
@@ -208,11 +232,8 @@ class MLModelManager:
             got = getattr(getattr(self.anomaly_detector, 'scaler', None),
                           'n_features_in_', None)
             if got is not None and int(got) != expected:
-                logger.warning(
-                    "Anomaly detector disabled: artifact expects %d features but "
-                    "canonical FEATURE_NAMES is %d. Retrain with the current "
-                    "pipeline (python -m ml.train_models) to re-enable.",
-                    int(got), expected,
+                self._log_feature_count_mismatch(
+                    engine='anomaly_detector', got=int(got), expected=expected,
                 )
                 self.anomaly_detector = None
 
@@ -226,13 +247,32 @@ class MLModelManager:
                 except Exception:  # noqa: BLE001 — older XGBoost falls through
                     got = None
             if got is not None and got != expected:
-                logger.warning(
-                    "Threat classifier disabled: booster expects %d features but "
-                    "canonical FEATURE_NAMES is %d. Retrain with the current "
-                    "pipeline to re-enable.",
-                    got, expected,
+                self._log_feature_count_mismatch(
+                    engine='threat_classifier', got=got, expected=expected,
                 )
                 self.threat_classifier = None
+
+    def _log_feature_count_mismatch(
+        self, *, engine: str, got: int, expected: int,
+    ) -> None:
+        """Emit the REM-014 ``FeatureCountMismatchError`` log line.
+
+        Logged at ERROR (not WARN) because a width mismatch means this
+        engine arm is fully disabled until a re-train lands; operators
+        watching the log should treat it as an actionable degradation
+        of detection coverage, not a transient warning.
+        """
+        provenance = self._LEGACY_FEATURE_WIDTHS.get(
+            got, "unknown legacy width — not produced by any tracked REM"
+        )
+        logger.error(
+            "FeatureCountMismatchError: %s artefact expects %d features but "
+            "canonical FEATURE_NAMES is %d (%s). Engine DISABLED — scoring "
+            "pipeline will fall back to %s with requires_human_review=True. "
+            "Re-train with the current pipeline "
+            "(python -m ml.train_models --dataset combined ...) to re-enable.",
+            engine, got, expected, provenance, UNKNOWN_CLASS_NAME,
+        )
 
     def _load_classifier_manifest(self) -> None:
         """Load the per-class support manifest written by the training pipeline.
@@ -545,20 +585,19 @@ class MLModelManager:
         src_port = int(_num('src_port'))
         dst_port = int(_num('dst_port'))
         src_port_well_known = 1.0 if 0 < src_port <= 1024 else 0.0
-        dst_port_well_known = 1.0 if 0 < dst_port <= 1024 else 0.0
+        # REM-014: dst_port_well_known pruned from canonical FEATURE_NAMES
+        # (zero-filled in UNSW projection → acted as dataset-identity proxy).
         src_port_ephemeral = 1.0 if 49152 <= src_port <= 65535 else 0.0
         dst_port_ephemeral = 1.0 if 49152 <= dst_port <= 65535 else 0.0
 
-        # Packet-size distribution — we only have mean/total per direction, so
-        # min/max are approximated by the per-direction averages and std is
-        # the absolute deviation between them. This is lossy but positional-
-        # schema-correct and stable across calls.
+        # Packet-size distribution — we only have mean/total per direction.
+        # REM-014: per-direction packet_size_min/max/std were pruned because
+        # UNSW provides no per-packet aggregates; they leaked dataset
+        # identity in the REM-013 adversarial validation. Only the mean
+        # remains.
         avg_fwd = bytes_fwd / packets_fwd if packets_fwd > 0 else 0.0
         avg_rev = bytes_rev / packets_rev if packets_rev > 0 else 0.0
         packet_size_mean = bytes_total / packet_count if packet_count > 0 else 0.0
-        packet_size_min = min(avg_fwd, avg_rev) if (avg_fwd or avg_rev) else 0.0
-        packet_size_max = max(avg_fwd, avg_rev)
-        packet_size_std = abs(avg_fwd - avg_rev) / 2.0
 
         # Inter-arrival / rate — approximated from duration and packet count.
         inter_arrival_mean = duration / max(packet_count - 1, 1)
@@ -601,15 +640,13 @@ class MLModelManager:
             "payload_size_fwd": float(len(pf)),
             "payload_size_rev": float(len(pr)),
             "packet_size_mean": packet_size_mean,
-            "packet_size_std": packet_size_std,
-            "packet_size_min": packet_size_min,
-            "packet_size_max": packet_size_max,
+            # REM-014: packet_size_std / _min / _max pruned.
             "inter_arrival_mean": inter_arrival_mean,
             "inter_arrival_std": inter_arrival_std,
             "packet_rate_mean": packet_rate_mean,
             "packet_rate_std": packet_rate_std,
             "src_port_well_known": src_port_well_known,
-            "dst_port_well_known": dst_port_well_known,
+            # REM-014: dst_port_well_known pruned.
             "src_port_ephemeral": src_port_ephemeral,
             "dst_port_ephemeral": dst_port_ephemeral,
             "connection_established": connection_established,
