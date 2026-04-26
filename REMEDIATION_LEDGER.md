@@ -1,8 +1,8 @@
 # AEGIS Remediation Ledger — Active Tracking
 
 Last updated: 2026-04-26 (UTC)
-Agent session: S-2026-04-26-04
-Cumulative effort: 34h (this session series)
+Agent session: S-2026-04-26-05
+Cumulative effort: 41h (this session series)
 
 > Source of truth for the remediation backlog defined in
 > `AI_FIREWALL_MASTER_PROMPT.md` and `REMEDIATION_PLAN.md` (2026-04-25 audit).
@@ -212,6 +212,50 @@ _(none — all critical-path tasks closed for this session)_
 
 ---
 
+### REM-015 — OOD-aware dynamic ensemble re-weighting
+- **Status:** ✅ COMPLETE
+- **Priority:** MEDIUM (mitigates residual cross-dataset gap that REM-014 cannot close on its own)
+- **Effort:** 3h (signal exposure + re-weighter + tests + docs)
+- **Dependencies:** REM-001d (✅), REM-013 (✅), REM-014 (✅)
+- **Files modified:**
+  - [backend/ml/anomaly_detector.py](backend/ml/anomaly_detector.py) — `train()` now persists `recon_p95_train` and `recon_p99_train` on `AnomalyDetectionEngine`; `predict()` returns `is_ood`, `recon_error`, and unclipped `recon_error_ratio_p95`. `save_models` writes the new fields to `anomaly_config.json`; `load_models` reads them with a defensive fallback to `ae_threshold` so legacy artefacts predating REM-015 keep working (the OOD trigger fires consistently because `ae_threshold` is set to the same p95 value during training).
+  - [backend/ml/model_manager.py](backend/ml/model_manager.py) — `_score_anomaly` propagates the three new OOD fields to the score block. `_ensemble_threat_score` rewritten to consume `scores.anomaly.is_ood` and dispatch through the new `_resolve_ensemble_weights` helper. Static weights live in `_STATIC_ENSEMBLE_WEIGHTS` (anomaly 0.15 / classification 0.35 / payload 0.20 / behavioral 0.15 / signature 0.15); per-arm OOD deltas in `_OOD_WEIGHT_DELTAS` (classification −0.15 / anomaly +0.15); cap in `_OOD_MAX_SHIFT_PP = 0.15`. Distribution-agnostic arms (signature / behavioral / payload) are *never* discounted by the re-weighter — the spec invariant is encoded in the test `test_signature_and_behavioral_weights_unchanged_under_ood`.
+- **Files added:**
+  - [tests/unit/ml/test_ensemble_ood_reweight.py](tests/unit/ml/test_ensemble_ood_reweight.py) — 7 tests across `TestResolveEnsembleWeights` (3) and `TestEnsembleThreatScore` (4): in-distribution preserves static map; OOD applies the documented ±15pp shift; aggressive (−50pp) deltas are clamped at the 15pp bound; end-to-end weighted-average produces 0.59 in-distribution / 0.68 OOD on a synthetic score block; missing anomaly arm (legacy artefact path) does not raise; signature/behavioural/payload weights survive the OOD re-weight unchanged.
+  - [docs/ml/ensemble_ood_reweighting.md](docs/ml/ensemble_ood_reweighting.md) — mechanism, weight table, failure-mode matrix, operator surfaces, and cross-references to REM-013/014/016.
+- **CI status:** ✅ 19/19 PASSED in container (`docker compose run --rm --no-deps -v "${PWD}:/app:rw" -w /app backend python -m pytest tests/unit/ml/test_ensemble_ood_reweight.py tests/unit/ml/test_schema_guard.py tests/unit/ml/test_unsw_canonical_projection.py -v` → `19 passed in 3.53s`). Carry-forward REM-014 schema/projection tests are included in the same run so any regression to those guarantees would be caught before REM-016 trains new artefacts.
+- **Notes:**
+  - **OOD trigger** is `recon_error >= recon_p95_train`, set at training time as the 95th percentile of training reconstruction error — so by construction ~5% of *training* flows will register as OOD too. This is the spec choice; the signal is correct (those 5% are the genuinely-novel tail of the training set) and the re-weighter only shifts ±15pp so the false-OOD floor cannot dominate the ensemble.
+  - **Why classifier and anomaly are the only arms that move:** REM-013 confirmed the XGBoost classifier was the arm that learned dataset fingerprints; the autoencoder is the unsupervised arm whose error *is* the OOD signal. Signature engine is exact-match (correctness independent of distribution); behavioural is host-relative profile analytics (also distribution-agnostic); payload is a CNN over byte-level features that does not share the tabular feature-space leakage. REM-015 must not penalise them when the XGBoost arm is OOD.
+  - **Backward-compatible artefact load:** REM-001d 46-wide artefacts will be rejected by REM-014's schema guard *before* the OOD path is hit. REM-016 produces the new 42-wide + QuantileTransformer-scaled artefacts; the OOD percentiles will be populated automatically by `train()` so no operator action is required for the OOD path to activate.
+
+---
+
+### REM-014 — Canonical schema pruning & robust normalisation
+- **Status:** ✅ COMPLETE
+- **Priority:** HIGH (closes the lab-bias overfitting confirmed by REM-013 → ROC-AUC 1.0000)
+- **Effort:** 4h (schema prune + QuantileTransformer swap + guard hardening + dry-run + tests)
+- **Dependencies:** REM-013 (✅)
+- **Files modified:**
+  - [backend/ml/contracts.py](backend/ml/contracts.py) — pruned the four projection-artifact features (`packet_size_max`, `packet_size_std`, `packet_size_min`, `dst_port_well_known`) from `FEATURE_NAMES`; canonical schema 46 → 42; added `PRUNED_FEATURES_REM014` provenance tuple and a compile-time `assert NUM_FEATURES == 42` so any unintentional schema change fails CI rather than silently re-introducing dataset-identity leakage. Module docstring + inline rationale cite REM-013's adversarial AUC = 1.0000 finding and the lab-bias mechanism (UNSW pre-split aggregates zero-fill these features by construction, so they functioned as proxy `is_unsw` markers).
+  - [backend/ml/training_pipeline.py](backend/ml/training_pipeline.py) — `_cicids_to_canonical` and `_unsw_to_canonical` updated to emit the 42-wide canonical vector; the four pruned slots removed in lockstep so per-dataset projection cannot re-introduce them. `prepare_cicids2017`, `prepare_unsw_nb15`, and `prepare_combined` now fit `sklearn.preprocessing.QuantileTransformer(output_distribution='normal', n_quantiles=min(1000, N), subsample=200_000, random_state=42)` instead of `StandardScaler`. The merged-fit step in `prepare_combined` is the load-bearing manifold-alignment surface — fitting on the union of CIC + UNSW means each feature's empirical CDF is computed across both source distributions, so post-transform marginals collapse onto the same N(0,1) shape and the booster cannot use scale offsets as a dataset proxy. Module-level import comment documents the rationale (StandardScaler preserves per-dataset mean/std offsets that REM-013 identified as the leakage vector).
+  - [backend/ml/model_manager.py](backend/ml/model_manager.py) — `_enforce_feature_schema` upgraded from a WARN-level no-op disable to an **ERROR-level `FeatureCountMismatchError`** with explicit provenance for the two known legacy widths via the new `_LEGACY_FEATURE_WIDTHS` map (196 = REM-001 pre-canonical pd.get_dummies blowup; 46 = REM-001b/REM-001d pre-fingerprint-pruning schema). Engines are still set to `None` on mismatch — the scoring path's REM-006 minority-class guard then routes the missing engine through `UNKNOWN_CLASS_NAME` with `requires_human_review=True`, so the system is fail-closed end-to-end rather than serving stale-schema predictions.
+  - [tests/unit/ml/test_schema_guard.py](tests/unit/ml/test_schema_guard.py) — log-level assertions promoted to ERROR; added `test_rejects_rem001b_46_wide_artifact` (REM-001b/d provenance + UNKNOWN fail-closed surface) and `test_canonical_width_is_42_post_rem014` (regression guard on `NUM_FEATURES`).
+- **Files added:**
+  - [scripts/_rem014_dryrun.py](scripts/_rem014_dryrun.py) — exploratory 10-row dry-run that loads CIC + UNSW, asserts 42-wide projections, asserts the four pruned features are absent from `FEATURE_NAMES`, and reports per-source KS distance + post-QuantileTransformer moments + the ‖Z‖∞ ≤ 6 bound.
+- **CI status:** ✅ 12/12 PASSED in container (`docker compose run --rm --no-deps -v "${PWD}:/app:rw" -w /app backend python -m pytest tests/unit/ml/test_unsw_canonical_projection.py tests/unit/ml/test_schema_guard.py -v` → `12 passed in 5.46s`).
+- **Dry-run evidence (10 rows / source, container run):**
+  - CIC shape `(10, 42)`, UNSW shape `(10, 42)` — both at canonical width.
+  - Pruned-feature absence verified for all four names.
+  - Raw projection per-feature mean range: CIC `[0.000e+00, +2.424e+06]` vs UNSW `[0.000e+00, +6.320e+03]` — confirms the **6-orders-of-magnitude** scale gap that StandardScaler could not align (the mean/variance offset survives subtract-and-divide, which is exactly the leakage REM-013 detected).
+  - Post-QuantileTransformer (n_quantiles=20 — clamped to N): ‖Z‖∞ = **5.199 ≤ 6** ✅ (acceptance bound met). KS distance is unchanged on this sample because with N=10 the QT degenerates to a rank-preserving map; the production 3M-row merged frame will see the marginals actually collapse — that's the REM-016 acceptance gate.
+- **Notes:**
+  - The four pruned features were removed because (a) UNSW pre-split aggregates do not carry per-packet stddev/min/max or port numbers, so `_unsw_to_canonical` zero-filled them and the booster learned them as `is_unsw` markers (REM-013 evidence); (b) in production they are also capture-environment-sensitive (link MTU, OS-level GSO/TSO, port allocation policy), so dropping them helps live-traffic generalisation, not just the CIC↔UNSW comparison. The 11 *genuine* lab-bias features identified by REM-013 (`flow_duration`, `bytes_fwd`, `inter_arrival_mean`, `payload_size_fwd`, `protocol_tcp`, `flow_iat_mean`, `avg_packet_size`, `bytes_total`, `packet_size_mean`, `tcp_flags_count`, `connection_established`) are **kept** — `QuantileTransformer` aligns their CDFs across datasets and avoids the loss of threat-detection signal that pruning would cause.
+  - **Operator action required:** existing 46-wide artefacts in `G:/aegis-data/models/` will be **rejected at next backend boot** (this is intentional; see `_enforce_feature_schema`). Re-train via REM-016 to land the new 42-wide + QuantileTransformer-scaled artefacts. Until then the scoring pipeline correctly fails closed to `UNKNOWN`/human-review.
+  - **Bumps `pipeline_scaler.pkl` semantically:** the persisted artefact is now a `QuantileTransformer`, not a `StandardScaler`. Mixed-width or mixed-class loads are rejected by the schema guard.
+
+---
+
 ### REM-013 — Adversarial validation & domain-drift analysis (CICIDS ↔ UNSW)
 - **Status:** ✅ COMPLETE
 - **Priority:** HIGH (diagnostic prerequisite for REM-014/015/016)
@@ -299,24 +343,32 @@ _(none — all critical-path tasks closed for this session)_
 - **Status:** ✅ COMPLETE — see Completed Remediations above (S-2026-04-26-04).
 
 ### REM-014 — Canonical schema pruning & robust normalisation
-- **Status:** 📋 BACKLOG
+- **Status:** ✅ COMPLETE — see Completed Remediations above (S-2026-04-26-05).
+
+### REM-014-archived — Original backlog entry
+- **Status:** 📋 SUPERSEDED (kept for historical traceability of the plan-of-record)
 - **Priority:** HIGH (closes the lab-bias overfitting confirmed by REM-013 → ROC-AUC 1.0000)
 - **Estimated effort:** 4h
 - **Dependencies:** REM-013 (✅)
 - **Notes:** Per the REM-013 analyst hand-off, drop the 4 projection-artifact features `packet_size_max`, `packet_size_std`, `packet_size_min`, `dst_port_well_known` from `FEATURE_NAMES` / `NUM_FEATURES` in [backend/ml/contracts.py](backend/ml/contracts.py) (canonical schema 46 → 42). Update [`_cicids_to_canonical`](backend/ml/training_pipeline.py) and [`_unsw_to_canonical`](backend/ml/training_pipeline.py) to emit the new width and update `_enforce_feature_schema()` accordingly. Replace `StandardScaler` with `sklearn.preprocessing.QuantileTransformer(output_distribution="normal", n_quantiles=10_000)` (or `RobustScaler` if quantile transform is too slow on the merged 3M-row frame) in `train_threat_classifier` so per-feature CDFs are aligned across datasets and dataset-specific tail outliers cannot dominate the scaled space. Re-run the existing 4 `test_unsw_canonical_projection.py` tests + add 2 new tests asserting the pruned width and that scaler output is bounded ‖x‖∞ ≤ ~6 across both source frames. Bump `pipeline_scaler.pkl` version semantically (consumers gated by REM-001b's load-time schema guard will refuse to load mixed-width artefacts — intentional). The 11 *genuine* lab-bias features identified by REM-013 (`flow_duration`, `bytes_fwd`, `inter_arrival_mean`, `payload_size_fwd`, `protocol_tcp`, `flow_iat_mean`, `avg_packet_size`, `bytes_total`, `packet_size_mean`, `tcp_flags_count`, `connection_established`) are **kept** — `QuantileTransformer` aligns their CDFs across datasets and avoids the loss of threat-detection signal that pruning would cause.
 
 ### REM-015 — OOD-aware dynamic ensemble re-weighting
-- **Status:** 📋 BACKLOG
+- **Status:** ✅ COMPLETE — see Completed Remediations above (S-2026-04-26-05).
+
+### REM-015-archived — Original backlog entry
+- **Status:** 📋 SUPERSEDED (kept for historical traceability of the plan-of-record)
 - **Priority:** MEDIUM (mitigates residual cross-dataset gap that REM-014 cannot close on its own)
 - **Estimated effort:** 3h
 - **Dependencies:** REM-001d (✅) — anomaly detector on disk; can land in parallel with REM-013/014
 - **Notes:** The static 35/20/15/15/15 ensemble weights in `ModelManager._ensemble_threat_score()` ([backend/ml/model_manager.py](backend/ml/model_manager.py)) over-trust the XGBoost threat classifier on flows whose feature vector is far outside the CICIDS training distribution. Use the autoencoder reconstruction error from `AnomalyDetectionEngine` as an OOD score: when `recon_error > p95(recon_error_train)` (threshold persisted to `anomaly_detector/anomaly_config.json` at training time), shift weight off the threat classifier (35% → 20%) and onto the anomaly detector (15% → 30%) for that flow. Cap the dynamic shift at ±15 percentage points so signature-engine and behavioural-analyzer arms are never fully starved. Add 3 unit tests in `tests/unit/ml/test_ensemble_ood_reweight.py`: in-distribution flow keeps static weights, OOD flow gets shifted weights, OOD shift is bounded. Document the mechanism in [docs/ml/ensemble_ood_reweighting.md](docs/ml/ensemble_ood_reweighting.md).
 
 ### REM-016 — Generalisation re-train & validation run (Phase II sign-off gate)
-- **Status:** 📋 BACKLOG
+- **Status:** 📋 PREPPED — operator runbook landed; awaiting manual launch on 2080 Super box.
 - **Priority:** CRITICAL (Phase II sign-off blocker — closes the REM-001d cross-dataset gap)
-- **Estimated effort:** 2h (30m archive, 30m training, 1h validation + ledger)
-- **Dependencies:** REM-013, REM-014, REM-015
+- **Estimated effort:** 2h (30m archive, 30m–45m training on 2080 Super, 1h validation + ledger)
+- **Dependencies:** REM-013 ✅, REM-014 ✅, REM-015 ✅ (all closed S-2026-04-26-05).
+- **Operator runbook:** [scripts/rem016_runbook.ps1](scripts/rem016_runbook.ps1) — three-phase PowerShell wrapper (`-Phase archive | train | validate | all`) with `-WhatIf` dry-run and per-phase confirmation prompts. Each phase prints the exact `docker compose` command before executing. Idempotent: archive phase refuses to overwrite an existing dated subdirectory; bump `-ArchiveSuffix` to re-run.
+- **Hardware notes (2080 Super, 8 GB VRAM, sm_75):** Original REM-001d run was on a 5070 Ti (16 GB, sm_120). XGBoost `tree_method='hist' device='cuda'` fits easily in 8 GB on the merged ~3M-row 42-feature frame. The autoencoder + payload CNN training paths in [backend/ml/training_pipeline.py](backend/ml/training_pipeline.py) (~lines 1050 and 1160) auto-select `batch_size=256` on CUDA — still safe for the 2080 Super; if CUDA OOM occurs, drop those two literals to 128. Wall-clock budget: ~30–45 min vs the 5070 Ti's ~20 min.
 - **Notes:** Archive the current REM-001d run-of-record artefacts to `G:/aegis-data/models/_archive/2026-04-25-rem001d/`, then execute the combined CICIDS2017 + UNSW-NB15 training run with the pruned schema (REM-014) and OOD-aware ensemble (REM-015). Operator command (mirrors REM-001d run-of-record):
   ```powershell
   docker compose run --rm --name aegis-train-rem016 `
@@ -328,14 +380,16 @@ _(none — all critical-path tasks closed for this session)_
       --unsw-dir "/unsw-data/Training and Testing Sets" `
       --output-dir /data/models 2>&1 | Tee-Object -FilePath training-rem016.log
   ```
-  **Acceptance criteria:**
+  **Acceptance criteria (REM-014 hardened — *both* gates MUST pass to close REM-016; failing either gate files REM-016b):**
   - Validation accuracy ≥ 0.95 (regression guard against REM-001d's 0.9653).
   - Validation macro-F1 ≥ 0.70 (regression guard against REM-001d's 0.7184).
-  - **UNSW held-out macro-F1 ≥ 0.85** (Phase II target; up from REM-001d's 0.4845).
-  - REM-013 adversarial-validation AUC re-run on the new feature set: < 0.65 (lab bias substantially reduced).
+  - **MANDATORY GATE 1 — Generalisation:** UNSW held-out **macro-F1 ≥ 0.85** (Phase II target; up from REM-001d's 0.4845). Measured on the held-out UNSW test split that the merged classifier never saw at fit time.
+  - **MANDATORY GATE 2 — Lab-bias eradication:** REM-013 adversarial-validation **ROC-AUC < 0.65** re-run on the new 42-feature + QuantileTransformer-scaled feature set. Anything ≥ 0.65 means the booster can still discriminate datasets ⇒ residual leakage that REM-014's pruning + alignment did not close. Current REM-013 baseline is 1.0000 (catastrophic); the < 0.65 bound corresponds to roughly "better than random by no more than ~30%" in AUC terms and is the documented criterion for considering domain alignment achieved.
   - Zero-sample classes still ≤ 2 (`EXFILTRATION`, `INSIDER_THREAT` — addressed separately by REM-001e).
 
-  If the UNSW held-out macro-F1 ≥ 0.85 gate fails, file **REM-016b** with the residual gap analysis (most likely follow-up: extending REM-014's pruning list, or moving from QuantileTransformer to a per-dataset whitening step under domain-adversarial training à la DANN).
+  Both mandatory gates were tightened by REM-014 (S-2026-04-26-05). Gate 2 is the one REM-014 most directly enables — without the schema prune + manifold alignment it is mathematically impossible to drive AUC below ~0.95 on the merged frame. Gate 1 measures whether the alignment also preserved per-class threat signal; if Gate 2 passes but Gate 1 fails, the residual gap is signal loss from over-aggressive pruning rather than dataset leakage.
+
+  If either gate fails, file **REM-016b** with the residual gap analysis (most likely follow-up: extending REM-014's pruning list, or moving from QuantileTransformer to a per-dataset whitening step under domain-adversarial training à la DANN).
 
 ### REM-002 — End-to-end packet-flow integration test
 - **Status:** 📋 BACKLOG (now unblocked)
