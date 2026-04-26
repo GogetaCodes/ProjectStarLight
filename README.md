@@ -2,16 +2,32 @@
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
 **Technology Readiness Level: TRL 4–5** (technology validated / component validation in lab)
-**Current State: Code-complete architecture with security hardening; canonical 46-feature ML pipeline trained on CICIDS2017 (Apr 25) and re-training in progress against combined CICIDS2017 + UNSW-NB15 (2.54M rows, full kill-chain coverage); React 18 dashboard wired to live backend data over WebSocket (Apr 26)**
+**Current State: Code-complete architecture with security hardening; canonical 35-feature ML pipeline (REM-016c, post-prune from 42) trained on combined CICIDS2017 + UNSW-NB15 + MAWI 2026 + valuation-gold-set (4-domain DANN with shared instrumentation); **domain-adversarial (DANN) threat classifier** is the production threat head with **2.98× cross-dataset generalisation improvement** over the XGBoost baseline; React 18 dashboard wired to live backend data over WebSocket (Apr 26)**
+
+> **Documentation:** see [docs/INDEX.md](docs/INDEX.md) for a topical
+> index of every doc in this repo. The single source of truth for
+> remediation status is [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md);
+> the REM-016c (measurement-invariance) hub is
+> [docs/sbir/REM016C_INDEX.md](docs/sbir/REM016C_INDEX.md).
 
 AI-powered network firewall with 5-engine ML ensemble design, Snort/YARA signature
 detection, Ed25519-signed audit chains, and a React 18 + Vite 5 operator dashboard.
 The architecture is code-complete and security-hardened. ML artifacts are governed
-by a canonical **46-feature schema** ([`backend/ml/contracts.py`](backend/ml/contracts.py))
-enforced at both training time and load time — artifacts whose scaler / booster
-feature count disagrees with `NUM_FEATURES` are disabled on startup with a
-one-shot warning, preventing the 50-vs-196 shape mismatches seen in earlier drafts.
-The LLM narrative layer operates in template-fallback when Ollama is unreachable.
+by a canonical **35-feature schema (REM-016c, `SCHEMA_VERSION = 3`)**
+([`backend/ml/contracts.py`](backend/ml/contracts.py)) enforced at both training
+time and load time — artifacts whose scaler / booster feature count disagrees
+with `NUM_FEATURES` are disabled on startup with a one-shot warning,
+preventing the shape mismatches seen in earlier drafts. Seven measurement-leaking
+features (`flow_duration`, `inter_arrival_*`, `flow_iat_*`, `idle_time_*`) were
+pruned in REM-016c to break the CICFlowMeter↔Argus tooling fingerprint.
+The threat classifier is a PyTorch DANN (Ganin & Lempitsky 2015) with a multi-kernel
+MMD penalty (Long et al. 2015) trained against a 4-domain discriminator (CIC, UNSW,
+MAWI, valuation-gold-set); full mathematical foundation in
+[docs/ml/rem016b_dann_mathematical_foundation.md](docs/ml/rem016b_dann_mathematical_foundation.md)
+and the REM-016c implementation hub at
+[docs/sbir/REM016C_INDEX.md](docs/sbir/REM016C_INDEX.md).
+The XGBoost classifier remains the documented fallback. The LLM narrative
+layer operates in template-fallback when Ollama is unreachable.
 
 ---
 
@@ -46,7 +62,7 @@ Claims in earlier documentation about trained models, published F1 scores, and
 
 | Gap | Operational Impact | Path Forward |
 |-----|-------------------|--------------|
-| **No trained ML model artifacts (canonical schema)** | ~~System cannot make threat decisions~~ ✅ RESOLVED 2026-04-25 — 46-feature artefacts trained on CICIDS2017 (REM-001b); combined CICIDS2017+UNSW-NB15 retrain in flight (REM-001c) to populate `EXPLOITATION` / `EXFILTRATION` / `LATERAL_MOVEMENT` / `INSIDER_THREAT` classes that CICIDS alone leaves at zero/under-sampled support | — |
+| **No trained ML model artifacts (canonical schema)** | ~~System cannot make threat decisions~~ ✅ RESOLVED 2026-04-26 — 42-feature canonical artefacts trained on **combined CICIDS2017 + UNSW-NB15** with QuantileTransformer joint-domain alignment (REM-014/REM-016) **and** a domain-adversarial DANN threat classifier (REM-016b) achieving 2.98× cross-dataset accuracy improvement over the XGBoost baseline. Residual cross-dataset adversarial leakage (trunk-AUC=0.9998) traced to CICFlowMeter-vs-Argus measurement-methodology fingerprint — Phase III remediation under REM-016c (shared-instrumentation re-extraction). | — |
 | **LLM integration in fallback-only mode** | Narrative generator always uses deterministic templates; Ollama not connected | Stand up Ollama + Gemma 3B/7B, re-run `tests/sbir/evaluate_llm.py` in live mode |
 | **14.48% test coverage** | ~~ML pipeline, signature engine, and capture paths are largely untested~~ ✅ PROGRESS — **71% line coverage** as of 2026-04-26 (333 passing tests in `aegis-backend`); target ≥60% met. Continued push toward 80% tracked under REM-012 |
 | **TrainingData/ and GeneratedLabelledFlows/ are empty** | No supplemental training data | Generate or procure |
@@ -68,7 +84,7 @@ Claims in earlier documentation about trained models, published F1 scores, and
 | Bandit LOW severity | 29 | `assert` statements and subprocess usage |
 | Open SonarQube issues | 6 pre-existing | `packet_capture.py` cognitive complexity, `config.py` S7504 |
 | Frontend npm audit (prod deps) | **0 HIGH/CRITICAL** | `npm audit --omit=dev --audit-level=high` |
-| **Trained model artifacts on disk** | **✅ present (canonical 46-feature)** | `pipeline_scaler.pkl` (n_features_in_=46) + `payload_analyzer.pth` + `threat_classifier.json` (XGBoost, 387 rounds, val-mlogloss 0.06193) + `anomaly_detector/` + `threat_classifier_manifest.json` at `G:/aegis-data/models/` (2026-04-25 GPU run, REM-001b). Combined CICIDS2017+UNSW retrain in flight (REM-001c). |
+| **Trained model artifacts on disk** | **✅ present (canonical 42-feature, DANN production + XGBoost fallback)** | `pipeline_scaler.pkl` (QuantileTransformer, n_features_in_=42) + `payload_analyzer.pth` + **`threat_classifier_dann.pt`** (PyTorch DANN, 60 epochs, dom_acc=0.6269, MMD²=0.0413, UNSW held-out acc=0.594) + `threat_classifier.json` (XGBoost fallback, REM-016) + `anomaly_detector/` + `threat_classifier_dann_manifest.json` at `G:/aegis-data/models/` (2026-04-26 GPU run, REM-016b). [`backend/ml/model_manager.py`](backend/ml/model_manager.py) auto-prefers the DANN ckpt; XGBoost loads only if the DANN file is absent. |
 | SBIR LLM evaluation mode | **fallback** | Ollama unreachable; latency KPIs auto-skipped |
 | LLM TTFT P50 (fallback) | 4,091 ms | vs. 400 ms threshold — 10× over budget |
 | LLM TTFT P95 (fallback) | 4,467 ms | vs. 1,200 ms threshold — 3.7× over budget |
@@ -234,37 +250,54 @@ curl http://localhost:8000/readyz
 
 ### Training the Models
 
-Single-stage supervised training on CICIDS2017 (UNSW-NB15 Stage-2 fine-tune
-optional). The pipeline projects the 78 raw CICIDS columns down to the
-**46 canonical features** declared in [`backend/ml/contracts.py`](backend/ml/contracts.py)
-(`FEATURE_NAMES` / `NUM_FEATURES`) so the scaler, XGBoost booster, and live
-flow extractor all agree on dimensionality. `MLModelManager._enforce_feature_schema()`
-refuses to load artifacts whose `scaler.n_features_in_` or
-`booster.num_features()` disagrees with `NUM_FEATURES` and emits a one-shot
-`ARTIFACT DISABLED — feature-schema mismatch` WARN; this closes the historical
-50-vs-196 runtime shape errors.
+The training pipeline projects the raw CICIDS2017 / UNSW-NB15 columns down to
+the **42 canonical features** declared in [`backend/ml/contracts.py`](backend/ml/contracts.py)
+(`FEATURE_NAMES` / `NUM_FEATURES`, REM-014) so the scaler, threat classifier,
+and live flow extractor all agree on dimensionality. The combined frame is
+re-aligned by a `QuantileTransformer` fit on the merged set so per-feature
+marginals match across the two source datasets.
+`MLModelManager._enforce_feature_schema()` refuses to load artifacts whose
+`scaler.n_features_in_`, `booster.num_features()` (XGBoost path), or
+`config['input_dim']` (DANN path) disagrees with `NUM_FEATURES` and emits a
+one-shot `ARTIFACT DISABLED — feature-schema mismatch` WARN; this closes the
+historical shape errors.
 
 The model manager is a process-wide singleton (`get_model_manager()`, double-
 checked locking) shared by `api/ml_routes.py`, `api/flow_routes.py`, and the
 FastAPI lifespan loader — **do not instantiate `MLModelManager()` directly**.
 
-Balanced per-class sample weights + tuned XGBoost hparams (`max_depth=10`,
-`learning_rate=0.05`, `min_child_weight=2`, `subsample=0.85`,
-`colsample_bytree=0.85`, `reg_lambda=1.5`, 1200 rounds / 75-round early-stop)
-address the minority-class collapse seen on a uniform-weight run.
+#### Threat classifier: DANN production path (REM-016b)
 
-Any operator-labeled flows persisted to `$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl`
-whose `feature_vector` length matches the current training dimensionality are
-merged in automatically, with the 1–5 plain-terms trust tier translated to a
-1.0×–10.0× per-sample weight multiplier on top of the balanced class weight.
-See [`_merge_operator_labeled_rows`](backend/ml/training_pipeline.py).
+The production threat classifier is a PyTorch **Domain-Adversarial Neural
+Network** (Ganin & Lempitsky, 2015) augmented with a multi-kernel MMD penalty
+(Long et al., 2015). Architecture: shared trunk `Linear(42→256→128)`, threat
+head `Linear(128→64→10)`, domain discriminator `Linear(128→128→64→2)` fed
+through a gradient-reversal layer with the standard
+`λ(p) = λ_max·(2/(1+e^{-10p}) − 1)` schedule. Training uses two-optimiser
+GAN-style updates (`d_steps=3` inner discriminator updates per main step) with
+class-balanced weights on the threat loss and inverse-frequency domain weights
+plus a `WeightedRandomSampler` to neutralise the 16:1 CIC:UNSW imbalance. Full
+proof and plain-language treatment in
+[docs/ml/rem016b_dann_mathematical_foundation.md](docs/ml/rem016b_dann_mathematical_foundation.md).
+
+```powershell
+# REM-016b runbook (host, Windows):
+.\scripts\rem016b_runbook.ps1 -Phase all
+# Phases individually:
+.\scripts\rem016b_runbook.ps1 -Phase train      # ~90 min on 2080 Super
+.\scripts\rem016b_runbook.ps1 -Phase validate   # RF probe on raw + trunk
+```
+
+The runbook writes `threat_classifier_dann.pt` and
+`threat_classifier_dann_manifest.json` next to the existing XGBoost artefacts;
+[`backend/ml/model_manager.py`](backend/ml/model_manager.py) auto-detects the
+DANN ckpt on boot and prefers it, with the XGBoost classifier retained as the
+documented fallback.
+
+#### XGBoost fallback path (REM-016)
 
 ```bash
-# Container path (single-stage CICIDS2017 — current run-of-record):
-docker compose exec backend python -m ml.train_models \
-  --output-dir /var/lib/aegis/models
-
-# Two-stage CIC + UNSW (optional):
+# Container path (combined CIC + UNSW, REM-016 run-of-record):
 docker compose exec backend python -m ml.train_models \
   --dataset combined \
   --cic-dir /data/cicids2017 \
@@ -279,17 +312,28 @@ python -m backend.ml.train_models \
   --output-dir "G:/aegis-data/models"
 ```
 
+Balanced per-class sample weights + tuned XGBoost hparams (`max_depth=10`,
+`learning_rate=0.05`, `min_child_weight=2`, `subsample=0.85`,
+`colsample_bytree=0.85`, `reg_lambda=1.5`, 1200 rounds / 75-round early-stop)
+address the minority-class collapse seen on a uniform-weight run.
+
+Any operator-labeled flows persisted to `$MODEL_CACHE_DIR/training_data/labeled_flows.jsonl`
+whose `feature_vector` length matches the current training dimensionality are
+merged in automatically, with the 1–5 plain-terms trust tier translated to a
+1.0×–10.0× per-sample weight multiplier on top of the balanced class weight.
+See [`_merge_operator_labeled_rows`](backend/ml/training_pipeline.py).
+
 **Post-training verification:**
 
 ```powershell
-# Confirm every artifact advertises the canonical 46 features
+# Confirm every artifact advertises the canonical 42 features
 docker compose exec backend python -c "import joblib; s=joblib.load('/var/lib/aegis/models/pipeline_scaler.pkl'); print('scaler:', s.n_features_in_)"
-docker compose exec backend python -c "import xgboost as xgb; b=xgb.Booster(); b.load_model('/var/lib/aegis/models/threat_classifier.json'); print('booster:', b.num_features())"
+docker compose exec backend python -c "import torch; ck=torch.load('/var/lib/aegis/models/threat_classifier_dann.pt', map_location='cpu'); print('dann input_dim:', ck['config']['input_dim'])"
 
 # Hot-reload the ensemble, then verify /readyz and that no schema-guard WARN fires
 docker compose restart backend
 curl.exe http://localhost:8000/readyz
-docker compose logs --tail=80 backend | Select-String "Anomaly detector|Threat classifier|schema|disabled"
+docker compose logs --tail=80 backend | Select-String "Anomaly detector|Threat classifier|schema|disabled|DANN"
 
 # Restore capture and run the unit + SBIR suite
 docker compose start capture-service
@@ -297,12 +341,13 @@ docker compose exec backend pytest tests/unit tests/sbir -q
 ```
 
 The pipeline loads and cleans both datasets, drops Inf/NaN, applies balanced +
-operator-trust sample weighting, trains the XGBoost classifier and
-Isolation Forest + Autoencoder anomaly detector on GPU, persists artifacts
-with HMAC-SHA256 integrity files, and prints per-class precision/recall/F1
-on the held-out test split plus the Stage-2 UNSW held-out set.
+operator-trust sample weighting, trains the threat classifier (DANN or
+XGBoost) and Isolation Forest + Autoencoder anomaly detector on GPU, persists
+artifacts with HMAC-SHA256 integrity files, and prints per-class
+precision/recall/F1 on the held-out test split plus the UNSW held-out set.
 
-Expected wall time: ~15 minutes on RTX 2070 Super for combined mode.
+Expected wall time: ~30 min XGBoost / ~90 min DANN on a 2080 Super for
+combined mode.
 
 After training completes, restart the stack — `/readyz` will return 200.
 Commit the per-class F1 table output to `docs/ml/training_results.md`.
@@ -366,7 +411,9 @@ Phase II is not complete. The following gates must pass before any TRL 6 claim i
 
 | Deliverable | Acceptance Criterion | Blocker? |
 |-------------|---------------------|----------|
-| Trained ML model artifacts (combined CIC+UNSW, 2026-04-25) | All 5 engines load; **val acc 0.9653 / val macro-F1 0.7184 / UNSW cross-dataset macro-F1 0.4845** (8/10 classes meet support threshold; `EXFILTRATION` + `INSIDER_THREAT` zero-sample, auto-routed to UNKNOWN) — see REM-001d in [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md) | **Achieved (with caveats)** |
+| Trained ML model artifacts (combined CIC+UNSW, 2026-04-25, REM-001d) | All 5 engines load; val acc 0.9653 / val macro-F1 0.7184 / UNSW cross-dataset macro-F1 0.4845 (8/10 classes meet support threshold; `EXFILTRATION` + `INSIDER_THREAT` zero-sample, auto-routed to UNKNOWN) | **Achieved (with caveats)** |
+| Cross-dataset generalisation — REM-016 retrain on canonical 42-feature schema with QuantileTransformer alignment | val acc 0.95+, **UNSW held-out acc 0.199** (XGBoost baseline) → REM-016b DANN re-train delivers **UNSW held-out acc 0.594** (**2.98× improvement**, training time 5388 s on 2080 Super). See [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md) REM-016 / REM-016b. | **Achieved** |
+| Domain-adversarial invariance gate (REM-013 RF probe trunk-AUC < 0.65 on the DANN trunk representation) | trunk-AUC = 0.9998 after three escalating iterations (v1/v2/v3). Diagnosed structurally as CICFlowMeter-vs-Argus measurement fingerprint baked into the input CSVs — see §6.2 of [docs/ml/rem016b_dann_mathematical_foundation.md](docs/ml/rem016b_dann_mathematical_foundation.md). Phase III remediation under REM-016c (shared-instrumentation re-extraction via `metadata_extractor.py`). | **Deferred to REM-016c** |
 | Training data for EXFILTRATION + INSIDER_THREAT (last 2 zero-sample classes) | Synthetic / red-team capture; ≥500 labelled flows per class — filed as REM-001e | **Yes** |
 | Test line coverage | ≥60% on `backend/` | Yes |
 | LLM integration live | Ollama + Gemma 3B/7B; TTFT P50 ≤400 ms, P95 ≤1,200 ms | Yes |

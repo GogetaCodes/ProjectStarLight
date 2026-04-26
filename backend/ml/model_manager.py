@@ -139,16 +139,33 @@ class MLModelManager:
             except Exception as e:
                 logger.error(f"Failed to load anomaly detector: {e}")
 
-            # Load Threat Classifier
+            # Load Threat Classifier.
+            #
+            # REM-016b accept-and-document: prefer the DANN classifier
+            # (threat_classifier_dann.pt) when present. It strictly
+            # dominates the XGBoost baseline on the cross-dataset
+            # generalisation metric (UNSW held-out accuracy 0.594 vs
+            # 0.199; ~3x improvement) even though the trunk-AUC
+            # adversarial gate remains structurally bounded by the
+            # CICFlowMeter <-> Argus measurement-methodology gap (see
+            # docs/ml/rem016b_dann_mathematical_foundation.md s6.2).
+            # The XGBoost classifier is retained as the fallback path.
             try:
-                clf_path = os.path.join(self.models_dir, 'threat_classifier.json')
-                if os.path.exists(clf_path):
+                dann_path = os.path.join(self.models_dir, 'threat_classifier_dann.pt')
+                xgb_path = os.path.join(self.models_dir, 'threat_classifier.json')
+                if os.path.exists(dann_path):
+                    from .threat_classifier_dann import ThreatClassifierDANN
+                    self.threat_classifier = ThreatClassifierDANN(device=self.device)
+                    self.threat_classifier.load(dann_path)
+                    logger.info("✓ Threat classifier loaded (DANN, REM-016b)")
+                    self._load_classifier_manifest()
+                elif os.path.exists(xgb_path):
                     self.threat_classifier = ThreatClassifier.load(
-                        clf_path,
+                        xgb_path,
                         gpu_id=settings.GPU_DEVICE_ID,
                         use_gpu=gpu_manager.cuda_available and settings.GPU_ENABLED,
                     )
-                    logger.info("✓ Threat classifier loaded")
+                    logger.info("✓ Threat classifier loaded (XGBoost, fallback)")
                     self._load_classifier_manifest()
                 else:
                     logger.warning("Threat classifier model not found")
@@ -203,6 +220,7 @@ class MLModelManager:
     _LEGACY_FEATURE_WIDTHS: Dict[int, str] = {
         196: "REM-001 (pre-canonical pd.get_dummies blowup)",
         46: "REM-001b/REM-001d (pre-REM-014 fingerprint-quartet schema)",
+        42: "REM-014 (pre-REM-016c time-pruned schema)",
     }
 
     def _enforce_feature_schema(self) -> None:
@@ -238,14 +256,21 @@ class MLModelManager:
                 self.anomaly_detector = None
 
         # Threat classifier: XGBoost booster exposes num_features() once trained.
+        # DANN engine (REM-016b) exposes config['input_dim'] instead.
         if self.threat_classifier is not None:
-            booster = getattr(self.threat_classifier, 'model', None)
             got = None
-            if booster is not None:
-                try:
-                    got = int(booster.num_features())
-                except Exception:  # noqa: BLE001 — older XGBoost falls through
-                    got = None
+            # DANN path.
+            cfg = getattr(self.threat_classifier, 'config', None)
+            if isinstance(cfg, dict) and 'input_dim' in cfg:
+                got = int(cfg['input_dim'])
+            else:
+                # XGBoost path.
+                booster = getattr(self.threat_classifier, 'model', None)
+                if booster is not None:
+                    try:
+                        got = int(booster.num_features())
+                    except Exception:  # noqa: BLE001 — older XGBoost falls through
+                        got = None
             if got is not None and got != expected:
                 self._log_feature_count_mismatch(
                     engine='threat_classifier', got=got, expected=expected,

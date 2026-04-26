@@ -956,6 +956,233 @@ class ModelTrainingPipeline:
         )
         return X_all, y_all, X_unsw_test, y_unsw_test, source_meta
 
+    # ------------------------------------------------------------------
+    # REM-016c: Three-source preparation (CIC + UNSW + MAWI + GOLD)
+    # ------------------------------------------------------------------
+    def prepare_three_source(
+        self,
+        cicids_csv: str,
+        unsw_train_csv: str,
+        unsw_test_csv: Optional[str],
+        mawi_parquet: Optional[str],
+        gold_parquet: Optional[str],
+        target_unlabeled_frac: float = 0.5,
+        mawi_share: float = 0.5,
+        rng_seed: int = 42,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray,
+               Optional[np.ndarray], Optional[np.ndarray], Dict]:
+        """REM-016c: build a 4-domain training corpus.
+
+        Domain id convention (must match the DANN domain head ordering):
+            0 = CICIDS2017      (labeled, threat CE active)
+            1 = UNSW-NB15       (labeled, threat CE active)
+            2 = MAWI 2026       (unlabeled, threat CE masked)
+            3 = Valuation Gold  (unlabeled, threat CE masked)
+
+        MAWI / GOLD inputs are Parquet files with the canonical 35-wide
+        FEATURE_NAMES schema (produced by ``scripts/_extract_pcap_to_canonical.py``).
+        Both must already have passed through the autoencoder cleanliness
+        gate (REM-016c Phase 3a) before being supplied here.
+
+        Mix policy:
+            * Labeled half: CIC + UNSW at their natural ratio (typically
+              ~10:1 in raw row count). REM-016c-stretch could downsample
+              CIC to balance these, but that would discard signal the
+              REM-016b run already proved useful.
+            * Unlabeled half: ``target_unlabeled_frac`` of the final corpus
+              comes from MAWI + GOLD, split internally by ``mawi_share``
+              (default 0.5 \u2192 25%/25% of the total). Sources are
+              upsampled with replacement if undersized; downsampled
+              uniformly if oversized.
+
+        Returns:
+            X_all, y_all, y_domain, is_labeled, X_test, y_test, source_meta
+
+            ``y_all`` for unlabeled rows is set to 0 (BENIGN sentinel) but
+            ``is_labeled[i] = False`` for those rows so the DANN training
+            loop will mask the threat CE.
+        """
+        try:
+            from backend.ml.contracts import FEATURE_NAMES as _FN
+        except ModuleNotFoundError:
+            from ml.contracts import FEATURE_NAMES as _FN  # type: ignore
+
+        # ---- Reuse prepare_combined for CIC+UNSW (fits NO scaler yet) ---
+        # We need an *un*-scaled labeled matrix so the QT is fit on the
+        # merged 4-domain corpus. The cheapest path is to run the existing
+        # CIC and UNSW projections directly rather than re-implementing.
+        try:
+            from backend.ml.contracts import LABEL_TO_CLASS_ID
+        except ModuleNotFoundError:
+            from ml.contracts import LABEL_TO_CLASS_ID  # type: ignore
+
+        logger.info("ThreeSource: loading CICIDS2017 from %s", cicids_csv)
+        df_cic = pd.read_csv(cicids_csv)
+        df_cic = df_cic.replace([np.inf, -np.inf], np.nan).dropna()
+        label_col = ' Label' if ' Label' in df_cic.columns else 'Label'
+
+        def _resolve_cic(raw):
+            s = str(raw).strip()
+            if s in LABEL_TO_CLASS_ID:
+                return LABEL_TO_CLASS_ID[s]
+            if s.startswith("Web Attack"):
+                return 8
+            return -1
+
+        df_cic['threat_class'] = df_cic[label_col].map(_resolve_cic).astype(int)
+        df_cic = df_cic[df_cic['threat_class'] != -1].copy()
+        y_cic = df_cic['threat_class'].values.astype(np.int64)
+        X_cic = _cicids_to_canonical(
+            df_cic.drop(columns=[label_col, 'threat_class'], errors='ignore')
+        ).values.astype(np.float32)
+
+        def _load_unsw(path: str) -> "pd.DataFrame":
+            logger.info("ThreeSource: loading UNSW-NB15 from %s", path)
+            df = pd.read_csv(path, low_memory=False)
+            df = df.replace([np.inf, -np.inf], np.nan).dropna()
+            df['attack_cat'] = df['attack_cat'].astype(str).str.strip()
+            df['threat_class'] = df['attack_cat'].map(
+                lambda s: LABEL_TO_CLASS_ID.get(s, -1)
+            ).astype(int)
+            return df[df['threat_class'] != -1].copy()
+
+        df_unsw_train = _load_unsw(unsw_train_csv)
+        y_unsw_train = df_unsw_train['threat_class'].values.astype(np.int64)
+        X_unsw_train = _unsw_to_canonical(
+            df_unsw_train.drop(columns=['threat_class'], errors='ignore')
+        ).values.astype(np.float32)
+
+        X_unsw_test = y_unsw_test = None
+        if unsw_test_csv:
+            df_unsw_test = _load_unsw(unsw_test_csv)
+            y_unsw_test = df_unsw_test['threat_class'].values.astype(np.int64)
+            X_unsw_test = _unsw_to_canonical(
+                df_unsw_test.drop(columns=['threat_class'], errors='ignore')
+            ).values.astype(np.float32)
+
+        assert X_cic.shape[1] == X_unsw_train.shape[1] == NUM_FEATURES, (
+            X_cic.shape, X_unsw_train.shape, NUM_FEATURES,
+        )
+
+        # ---- Load MAWI / GOLD parquet (already 35-wide canonical) ------
+        def _load_unlabeled_parquet(
+            path: Optional[str], expected_domain_id: int, label: str,
+        ) -> np.ndarray:
+            if path is None or not os.path.isfile(path):
+                logger.warning(
+                    "ThreeSource: %s parquet missing (%s) \u2014 skipping domain %d",
+                    label, path, expected_domain_id,
+                )
+                return np.zeros((0, NUM_FEATURES), dtype=np.float32)
+            df = pd.read_parquet(path)
+            # Keep only the canonical feature columns; missing -> 0.0.
+            for col in _FN:
+                if col not in df.columns:
+                    df[col] = 0.0
+            arr = df[list(_FN)].astype(np.float32).values
+            arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+            logger.info(
+                "ThreeSource: %s parquet loaded \u2014 %d rows, %d features",
+                label, arr.shape[0], arr.shape[1],
+            )
+            return arr
+
+        X_mawi = _load_unlabeled_parquet(mawi_parquet, 2, "MAWI")
+        X_gold = _load_unlabeled_parquet(gold_parquet, 3, "GOLD")
+
+        n_cic = len(X_cic)
+        n_unsw = len(X_unsw_train)
+        n_labeled = n_cic + n_unsw
+
+        # ---- Mix-quota sampling (with-replacement upsample if short) ---
+        rng = np.random.RandomState(rng_seed)
+        target_total = int(round(n_labeled / max(1.0 - target_unlabeled_frac, 1e-6)))
+        n_unlabeled_target = target_total - n_labeled
+        n_mawi_target = int(round(n_unlabeled_target * mawi_share))
+        n_gold_target = n_unlabeled_target - n_mawi_target
+
+        def _resample(arr: np.ndarray, target: int) -> np.ndarray:
+            if target <= 0 or arr.shape[0] == 0:
+                return np.zeros((0, NUM_FEATURES), dtype=np.float32)
+            replace = arr.shape[0] < target
+            idx = rng.choice(arr.shape[0], size=target, replace=replace)
+            return arr[idx]
+
+        X_mawi_s = _resample(X_mawi, n_mawi_target)
+        X_gold_s = _resample(X_gold, n_gold_target)
+
+        # ---- Concatenate + book-keep domain / labeled vectors ----------
+        X_all_unscaled = np.vstack(
+            [X_cic, X_unsw_train, X_mawi_s, X_gold_s]
+        ).astype(np.float32)
+        # Threat class for unlabeled rows is set to 0 (BENIGN) sentinel; the
+        # is_labeled mask blocks the threat CE on those rows so the value
+        # is never seen as a learning target.
+        y_all = np.concatenate([
+            y_cic,
+            y_unsw_train,
+            np.zeros(len(X_mawi_s), dtype=np.int64),
+            np.zeros(len(X_gold_s), dtype=np.int64),
+        ]).astype(np.int64)
+        y_domain = np.concatenate([
+            np.zeros(n_cic, dtype=np.int64),
+            np.ones(n_unsw, dtype=np.int64),
+            np.full(len(X_mawi_s), 2, dtype=np.int64),
+            np.full(len(X_gold_s), 3, dtype=np.int64),
+        ])
+        is_labeled = np.concatenate([
+            np.ones(n_cic, dtype=bool),
+            np.ones(n_unsw, dtype=bool),
+            np.zeros(len(X_mawi_s), dtype=bool),
+            np.zeros(len(X_gold_s), dtype=bool),
+        ])
+
+        # ---- Single shared QT fit on the 4-domain merged matrix --------
+        n_q = min(1000, len(X_all_unscaled)) if len(X_all_unscaled) > 0 else 1
+        scaler = QuantileTransformer(
+            output_distribution='normal',
+            n_quantiles=n_q,
+            subsample=200_000,
+            random_state=42,
+            copy=False,
+        )
+        X_all = scaler.fit_transform(X_all_unscaled).astype(np.float32)
+        if X_unsw_test is not None:
+            X_unsw_test = scaler.transform(X_unsw_test).astype(np.float32)
+
+        self._pipeline_scaler = scaler
+        self._n_features = X_all.shape[1]
+        scaler_path = os.path.join(self.output_dir, 'pipeline_scaler.pkl')
+        joblib.dump(scaler, scaler_path)
+
+        actual_total = len(X_all)
+        source_meta = {
+            "cicids2017_rows": int(n_cic),
+            "unsw_nb15_train_rows": int(n_unsw),
+            "unsw_nb15_test_rows": int(0 if X_unsw_test is None else len(X_unsw_test)),
+            "mawi_rows_raw": int(X_mawi.shape[0]),
+            "gold_rows_raw": int(X_gold.shape[0]),
+            "mawi_rows_sampled": int(len(X_mawi_s)),
+            "gold_rows_sampled": int(len(X_gold_s)),
+            "merged_rows": int(actual_total),
+            "n_features": int(X_all.shape[1]),
+            "mix_ratios_actual": {
+                "cic": round(n_cic / max(actual_total, 1), 4),
+                "unsw": round(n_unsw / max(actual_total, 1), 4),
+                "mawi": round(len(X_mawi_s) / max(actual_total, 1), 4),
+                "gold": round(len(X_gold_s) / max(actual_total, 1), 4),
+            },
+            "target_unlabeled_frac": target_unlabeled_frac,
+            "mawi_share": mawi_share,
+        }
+        logger.info(
+            "ThreeSource merged: %d rows (CIC=%d UNSW=%d MAWI=%d GOLD=%d), "
+            "%d features, scaler=%s",
+            actual_total, n_cic, n_unsw, len(X_mawi_s), len(X_gold_s),
+            X_all.shape[1], scaler_path,
+        )
+        return X_all, y_all, y_domain, is_labeled, X_unsw_test, y_unsw_test, source_meta
+
     def train_all_combined(
         self,
         cicids_csv: str,

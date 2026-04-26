@@ -88,6 +88,36 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--batch-size", type=int, default=1024)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--lambda-max", type=float, default=1.0)
+    p.add_argument("--d-steps", type=int, default=3,
+                   help="GAN-style discriminator updates per main step (REM-016b v3, default 3)")
+    p.add_argument("--mmd-weight", type=float, default=1.0,
+                   help="Multi-kernel MMD penalty coefficient (REM-016b v3, default 1.0)")
+    p.add_argument(
+        "--three-source",
+        action="store_true",
+        help="REM-016c: enable 4-domain training (CIC=0, UNSW=1, MAWI=2, GOLD=3) "
+             "with masked threat CE on unlabeled MAWI/GOLD rows.",
+    )
+    p.add_argument(
+        "--mawi-parquet", default=None,
+        help="REM-016c: path to MAWI 2026 parquet (35-wide canonical schema). "
+             "Required when --three-source is set.",
+    )
+    p.add_argument(
+        "--gold-parquet", default=None,
+        help="REM-016c: path to valuation gold-set parquet (35-wide canonical "
+             "schema). Required when --three-source is set.",
+    )
+    p.add_argument(
+        "--target-unlabeled-frac", type=float, default=0.5,
+        help="REM-016c: fraction of the merged corpus that comes from MAWI+GOLD "
+             "(default 0.5 → 50%% labeled / 50%% unlabeled).",
+    )
+    p.add_argument(
+        "--mawi-share", type=float, default=0.5,
+        help="REM-016c: split of the unlabeled half between MAWI (this) and "
+             "GOLD (the rest). Default 0.5 → 25%%/25%% of total.",
+    )
     p.add_argument(
         "--unsw-train",
         default=None,
@@ -121,24 +151,53 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     t0 = time.time()
-    log.info("REM-016b: preparing combined frame (CIC + UNSW with QT alignment)")
-    X_all, y_all, X_te, y_te, source_meta = pipeline.prepare_combined(
-        cic_csv, unsw_train, unsw_test
-    )
-    n_cic = source_meta["cicids2017_rows"]
-    n_unsw = source_meta["unsw_nb15_train_rows"]
-    log.info(
-        "Merged: %d rows (CIC=%d, UNSW=%d), %d features",
-        len(X_all), n_cic, n_unsw, X_all.shape[1],
-    )
-
-    # prepare_combined concatenates [X_cic; X_unsw] without shuffling --
-    # so the domain label vector is just [0]*n_cic + [1]*n_unsw.
-    y_domain = np.concatenate([
-        np.zeros(n_cic, dtype=np.int64),
-        np.ones(n_unsw, dtype=np.int64),
-    ])
-    assert len(y_domain) == len(X_all), (len(y_domain), len(X_all))
+    is_labeled = None
+    if args.three_source:
+        if not args.mawi_parquet or not args.gold_parquet:
+            log.error(
+                "REM-016c: --three-source requires both --mawi-parquet and "
+                "--gold-parquet. Re-run with the canonical 35-wide parquets "
+                "emitted by scripts/_extract_pcap_to_canonical.py."
+            )
+            return 2
+        log.info(
+            "REM-016c: preparing 4-domain frame (CIC + UNSW + MAWI + GOLD)"
+        )
+        (
+            X_all, y_all, y_domain, is_labeled,
+            X_te, y_te, source_meta,
+        ) = pipeline.prepare_three_source(
+            cic_csv, unsw_train, unsw_test,
+            args.mawi_parquet, args.gold_parquet,
+            target_unlabeled_frac=args.target_unlabeled_frac,
+            mawi_share=args.mawi_share,
+        )
+        n_cic = source_meta["cicids2017_rows"]
+        n_unsw = source_meta["unsw_nb15_train_rows"]
+        log.info(
+            "Merged: %d rows (CIC=%d, UNSW=%d, MAWI=%d, GOLD=%d), %d features",
+            len(X_all), n_cic, n_unsw,
+            source_meta["mawi_rows_sampled"], source_meta["gold_rows_sampled"],
+            X_all.shape[1],
+        )
+    else:
+        log.info("REM-016b: preparing combined frame (CIC + UNSW with QT alignment)")
+        X_all, y_all, X_te, y_te, source_meta = pipeline.prepare_combined(
+            cic_csv, unsw_train, unsw_test
+        )
+        n_cic = source_meta["cicids2017_rows"]
+        n_unsw = source_meta["unsw_nb15_train_rows"]
+        log.info(
+            "Merged: %d rows (CIC=%d, UNSW=%d), %d features",
+            len(X_all), n_cic, n_unsw, X_all.shape[1],
+        )
+        # prepare_combined concatenates [X_cic; X_unsw] without shuffling --
+        # so the domain label vector is just [0]*n_cic + [1]*n_unsw.
+        y_domain = np.concatenate([
+            np.zeros(n_cic, dtype=np.int64),
+            np.ones(n_unsw, dtype=np.int64),
+        ])
+        assert len(y_domain) == len(X_all), (len(y_domain), len(X_all))
 
     # Stratified shuffle so each minibatch sees both domains and a mix
     # of threat classes. We do *not* split into train/val here -- the
@@ -148,15 +207,31 @@ def main(argv: Optional[List[str]] = None) -> int:
     X_all = X_all[idx]
     y_all = y_all[idx]
     y_domain = y_domain[idx]
+    if is_labeled is not None:
+        is_labeled = is_labeled[idx]
 
     # Class-balanced sample weights (same logic as the XGBoost path,
     # just inlined here to avoid a hard dep on _build_balanced_weights).
-    classes, counts = np.unique(y_all, return_counts=True)
-    class_w = {int(c): float(len(y_all) / (len(classes) * cnt)) for c, cnt in zip(classes, counts)}
-    sample_weight = np.array([class_w[int(y)] for y in y_all], dtype=np.float32)
+    # REM-016c: only labeled rows count toward class-frequency math —
+    # otherwise the BENIGN-sentinel class for MAWI/GOLD would dominate
+    # and dilute every other class's weight.
+    if is_labeled is not None:
+        labeled_mask = np.asarray(is_labeled, dtype=bool)
+        y_for_weights = y_all[labeled_mask]
+    else:
+        y_for_weights = y_all
+    classes, counts = np.unique(y_for_weights, return_counts=True)
+    class_w = {int(c): float(len(y_for_weights) / (len(classes) * cnt)) for c, cnt in zip(classes, counts)}
+    sample_weight = np.array(
+        [class_w.get(int(y), 1.0) for y in y_all], dtype=np.float32
+    )
 
-    log.info("Training DANN: %d epochs, batch_size=%d, lambda_max=%.2f",
-             args.epochs, args.batch_size, args.lambda_max)
+    log.info(
+        "Training DANN v3: %d epochs, batch_size=%d, lambda_max=%.2f, "
+        "d_steps=%d, mmd_weight=%.2f",
+        args.epochs, args.batch_size, args.lambda_max,
+        args.d_steps, args.mmd_weight,
+    )
 
     clf = ThreatClassifierDANN()
     history = clf.train(
@@ -167,7 +242,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         batch_size=args.batch_size,
         lr=args.lr,
         lambda_max=args.lambda_max,
+        d_steps=args.d_steps,
+        mmd_weight=args.mmd_weight,
         sample_weight=sample_weight,
+        is_labeled=is_labeled,
     )
 
     # Persist artefact + manifest.
@@ -187,12 +265,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     manifest = {
         "trained_at_utc": datetime.now(timezone.utc).isoformat(),
         "duration_seconds": round(time.time() - t0, 1),
-        "method": "DANN (Ganin & Lempitsky 2015)",
+        "method": (
+            "DANN-3src (Ganin & Lempitsky 2015 + REM-016c MAWI/GOLD)"
+            if args.three_source else "DANN (Ganin & Lempitsky 2015)"
+        ),
         "input_dim": int(X_all.shape[1]),
         "epochs": args.epochs,
         "batch_size": args.batch_size,
         "lr": args.lr,
         "lambda_max": args.lambda_max,
+        "d_steps": args.d_steps,
+        "mmd_weight": args.mmd_weight,
+        "three_source": bool(args.three_source),
+        "target_unlabeled_frac": args.target_unlabeled_frac if args.three_source else None,
+        "mawi_share": args.mawi_share if args.three_source else None,
         "final_domain_acc": history["train_domain_acc"][-1],
         "final_threat_acc": history["train_threat_acc"][-1],
         "final_val_acc": history["val_acc"][-1] if "val_acc" in history else None,
