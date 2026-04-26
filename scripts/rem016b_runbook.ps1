@@ -36,10 +36,12 @@ param(
     [ValidateSet('all', 'train', 'validate')]
     [string]$Phase = 'all',
 
-    [int]$Epochs = 30,
+    [int]$Epochs = 60,
     [int]$BatchSize = 1024,
-    [double]$LambdaMax = 1.0,
+    [double]$LambdaMax = 2.0,
     [double]$LearningRate = 1e-3,
+    [int]$DSteps = 3,
+    [double]$MmdWeight = 1.0,
 
     [string]$ModelsRoot = 'G:/aegis-data/models',
     [string]$UnswMount = 'G:/OneDrive_1_4-23-2026/CSV Files'
@@ -48,41 +50,58 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Confirm-Phase([string]$Name) {
-    if ($PSCmdlet.ShouldProcess($Name, 'Proceed')) {
-        $resp = Read-Host "Proceed with phase [$Name]? (y/N)"
-        if ($resp -notin @('y', 'Y', 'yes', 'YES')) {
-            Write-Host "Aborted by operator." -ForegroundColor Yellow
-            exit 1
-        }
+    # Returns $true if the caller should proceed with side effects, $false otherwise
+    # (e.g. under -WhatIf or when the operator declines the prompt).
+    if ($WhatIfPreference) {
+        Write-Host "What if: would execute phase [$Name]." -ForegroundColor Yellow
+        return $false
     }
+    $resp = Read-Host "Proceed with phase [$Name]? (y/N)"
+    if ($resp -notin @('y', 'Y', 'yes', 'YES')) {
+        Write-Host "Aborted by operator." -ForegroundColor Yellow
+        exit 1
+    }
+    return $true
 }
 
 function Invoke-Phase-Train {
-    Write-Host "=== REM-016b Phase 1: TRAIN DANN ===" -ForegroundColor Cyan
-    Write-Host "Epochs=$Epochs  BatchSize=$BatchSize  LambdaMax=$LambdaMax  LR=$LearningRate"
+    Write-Host "=== REM-016b Phase 1: TRAIN DANN (v3) ===" -ForegroundColor Cyan
+    Write-Host "Epochs=$Epochs  BatchSize=$BatchSize  LambdaMax=$LambdaMax  LR=$LearningRate  DSteps=$DSteps  MmdWeight=$MmdWeight"
     Write-Host "Output: $ModelsRoot\threat_classifier_dann.pt"
 
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $scalerPath = Join-Path $ModelsRoot 'pipeline_scaler.pkl'
+
+    if (-not (Confirm-Phase 'train')) { return }
     if (-not (Test-Path $scalerPath)) {
         throw "Missing $scalerPath -- run REM-016 train phase first (it produces the QT scaler)."
     }
 
-    Confirm-Phase 'train'
-
-    docker compose run --rm --name aegis-train-rem016b `
-        -v G:/aegis-data:/data `
-        -v "${UnswMount}:/unsw-data:ro" `
-        -v "${repoRoot}:/repo:ro" `
-        backend `
-        python /repo/scripts/_train_dann.py `
-        --cic-dir /data/datasets/cicids2017 `
-        --unsw-dir "/unsw-data/Training and Testing Sets" `
-        --output-dir /data/models `
-        --epochs $Epochs `
-        --batch-size $BatchSize `
-        --lr $LearningRate `
-        --lambda-max $LambdaMax 2>&1 | Tee-Object -FilePath training-rem016b.log
+    # Docker compose writes harmless dependency-status lines (e.g. "Container aegis-redis Running")
+    # to stderr; under $ErrorActionPreference='Stop' + 2>&1 PowerShell promotes those to terminating
+    # NativeCommandErrors. Locally relax the policy and key off $LASTEXITCODE instead.
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        docker compose run --rm --no-deps `
+            -v G:/aegis-data:/data `
+            -v "${UnswMount}:/unsw-data:ro" `
+            -v "${repoRoot}:/repo:ro" `
+            backend `
+            python /repo/scripts/_train_dann.py `
+            --cic-dir /data/datasets/cicids2017 `
+            --unsw-dir "/unsw-data/Training and Testing Sets" `
+            --output-dir /data/models `
+            --epochs $Epochs `
+            --batch-size $BatchSize `
+            --lr $LearningRate `
+            --lambda-max $LambdaMax `
+            --d-steps $DSteps `
+            --mmd-weight $MmdWeight 2>&1 | Tee-Object -FilePath training-rem016b.log
+    }
+    finally {
+        $ErrorActionPreference = $prevEAP
+    }
 
     if ($LASTEXITCODE -ne 0) {
         throw "DANN training exited with code $LASTEXITCODE -- see training-rem016b.log."
@@ -95,23 +114,30 @@ function Invoke-Phase-Validate {
 
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $dannPath = Join-Path $ModelsRoot 'threat_classifier_dann.pt'
+
+    if (-not (Confirm-Phase 'validate')) { return }
     if (-not (Test-Path $dannPath)) {
         throw "Missing $dannPath -- run -Phase train first."
     }
 
-    Confirm-Phase 'validate'
-
-    docker compose run --rm --no-deps `
-        -v G:/aegis-data:/data `
-        -v "${UnswMount}:/unsw-data:ro" `
-        -v "${repoRoot}:/repo:ro" `
-        backend `
-        python /repo/scripts/_adversarial_validation_dann.py `
-        --models-dir /data/models `
-        --cic-dir /data/datasets/cicids2017 `
-        --unsw-dir "/unsw-data/Training and Testing Sets" `
-        --output /data/models/_adversarial_validation_rem016b.md `
-        --sample 200000
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        docker compose run --rm --no-deps `
+            -v G:/aegis-data:/data `
+            -v "${UnswMount}:/unsw-data:ro" `
+            -v "${repoRoot}:/repo:ro" `
+            backend `
+            python /repo/scripts/_adversarial_validation_dann.py `
+            --models-dir /data/models `
+            --cic-dir /data/datasets/cicids2017 `
+            --unsw-dir "/unsw-data/Training and Testing Sets" `
+            --output /data/models/_adversarial_validation_rem016b.md `
+            --sample 200000 2>&1
+    }
+    finally {
+        $ErrorActionPreference = $prevEAP
+    }
 
     if ($LASTEXITCODE -ne 0) {
         throw "DANN adversarial validation exited with code $LASTEXITCODE."

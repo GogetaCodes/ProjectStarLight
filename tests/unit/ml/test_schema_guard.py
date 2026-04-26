@@ -101,14 +101,54 @@ class TestSchemaGuard:
         # scoring path falls through to UNKNOWN.
         assert "UNKNOWN" in joined
 
-    def test_canonical_width_is_42_post_rem014(self):
-        """REM-014: NUM_FEATURES is the load-bearing constant. If anyone
+    def test_rejects_rem014_42_wide_artifact(self, caplog):
+        """REM-016c: the pre-time-pruning 42-wide artefact must be rejected
+        with REM-014 provenance so operators can see it is the
+        fingerprint-quartet-pruned-but-not-yet-time-pruned schema."""
+        mgr = _make_manager()
+        booster = MagicMock()
+        booster.num_features.return_value = 42
+        mgr.threat_classifier = MagicMock(model=booster)
+
+        with caplog.at_level("ERROR"):
+            mgr._enforce_feature_schema()
+
+        assert mgr.threat_classifier is None
+        joined = "\n".join(caplog.messages)
+        assert "FeatureCountMismatchError" in joined
+        assert "REM-014" in joined
+        assert "UNKNOWN" in joined
+
+    def test_canonical_width_is_35_post_rem016c(self):
+        """REM-016c: NUM_FEATURES is the load-bearing constant. If anyone
         intentionally changes it we want this test to fail loudly so the
-        ledger / model-version bump is forced."""
-        assert NUM_FEATURES == 42, (
-            f"REM-014 expects NUM_FEATURES == 42 (post-fingerprint pruning); "
-            f"got {NUM_FEATURES}. Bump model artefact version intentionally."
+        ledger / model-version bump / SCHEMA_VERSION are forced in lockstep."""
+        assert NUM_FEATURES == 35, (
+            f"REM-016c expects NUM_FEATURES == 35 (post-time-pruning); "
+            f"got {NUM_FEATURES}. Bump SCHEMA_VERSION + retrain DANN."
         )
+
+    def test_blacklisted_features_absent(self):
+        """REM-016c: the seven time/IAT/idle features pruned to break
+        CICFlowMeter↔Argus measurement-leakage MUST never reappear in
+        FEATURE_NAMES. This guards against accidental reverts of the
+        contract."""
+        from ml.contracts import (
+            BLACKLISTED_FEATURES_REM016C,
+            FEATURE_NAMES,
+            PRUNED_FEATURES_REM014,
+        )
+
+        for feat in BLACKLISTED_FEATURES_REM016C:
+            assert feat not in FEATURE_NAMES, (
+                f"REM-016c blacklisted feature '{feat}' reappeared in "
+                f"FEATURE_NAMES — edit BLACKLISTED_FEATURES_REM016C, not "
+                f"FEATURE_NAMES."
+            )
+        for feat in PRUNED_FEATURES_REM014:
+            assert feat not in FEATURE_NAMES, (
+                f"REM-014 pruned feature '{feat}' reappeared in FEATURE_NAMES."
+            )
 
     def test_keeps_threat_classifier_when_width_matches(self):
         mgr = _make_manager()

@@ -1,0 +1,32 @@
+{
+  "$comment": [
+    "REM-016c data provenance pins. Trust-on-first-use SHA-256s for every",
+    "external artefact that feeds the DANN training corpus. CI replays MUST",
+    "verify each downloaded file against the pinned hash before extraction.",
+    "MAWI does not publish official checksums; these were computed locally",
+    "via Get-FileHash -Algorithm SHA256 immediately after Start-BitsTransfer."
+  ],
+  "schema_version": 1,
+  "pins": {
+    "mawi_samplepoint_f_2023_06_15_1400": {
+      "url": "http://mawi.nezu.wide.ad.jp/mawi/samplepoint-F/2023/202306151400.pcap.gz",
+      "viewer": "https://mawi.wide.ad.jp/mawi/samplepoint-F/2023/202306151400.html",
+      "sha256": "7415f0e7616a69d807de27274c875a705dfe02093eaba9a691e6b3e395ce93ab",
+      "size_bytes": 3530086256,
+      "size_human": "3,366.09 MB",
+      "local_path": "TrainingData/mawi/202306151400.pcap.gz",
+      "domain_id": 2,
+      "is_labeled": false,
+      "anonymisation": "tcpdpriv (headers-only, snaplen=96)",
+      "license": "WIDE MAWI archive -- research use only",
+      "downloaded_utc": "2026-04-26",
+      "notes": [
+        "2026 traces were not yet on the nezu mirror at download time;",
+        "2023-06-15 14:00 JST chosen as the smallest confirmed-available",
+        "samplepoint-F slice (3.4 GB vs 7-10 GB for newer slices).",
+        "Recency does not matter for DANN domain-alignment; what matters",
+        "is that the distribution differs from CIC/UNSW."
+      ]
+    }
+  }
+}

@@ -128,7 +128,32 @@ LABEL_TO_CLASS_ID: Dict[str, int] = {
 # OS-level GSO/TSO, port allocation policy), so dropping them helps
 # generalisation to live traffic, not just the CIC↔UNSW comparison.
 # Schema width: 46 → 42.
-FEATURE_NAMES: Tuple[str, ...] = (
+#
+# REM-016c (2026-04-26) — "Surgical Time-Pruning". REM-016b's DANN trunk
+# probe plateaued at AUC=0.9998 after three iterations: the residual
+# leakage was structural (CICFlowMeter vs Argus measurement methodology
+# fingerprint baked into every timing/duration feature). Per the REM-013
+# RF Gini ranking, the top-1 lab-bias feature was ``flow_duration``
+# (Gini 0.1911) and the IAT/idle family (``inter_arrival_mean/std``,
+# ``flow_iat_mean/std``, ``idle_time_max/mean``) collectively contributed
+# >0.10 to dataset-id discrimination. These are CICFlowMeter-shaped
+# timing artifacts with no faithful Argus or live-extractor analog —
+# they were proxies for the sampling cadence of the capture instrument,
+# not for threat behaviour. REM-016c removes seven such features.
+# Schema width: 42 → 35.
+BLACKLISTED_FEATURES_REM016C: Tuple[str, ...] = (
+    "flow_duration",         # REM-013 rank-1 snitch (Gini 0.1911)
+    "inter_arrival_mean",    # CICFlowMeter timing artifact (Gini 0.0505)
+    "inter_arrival_std",     # same family
+    "flow_iat_mean",         # CIC-only "iat" naming → instrumentation tell
+    "flow_iat_std",          # same family
+    "idle_time_max",         # CICFlowMeter active/idle splitter
+    "idle_time_mean",        # same family
+)
+
+# Pre-REM-016c 42-wide schema, kept for archaeology and legacy-artefact
+# rejection messaging in ``model_manager._enforce_feature_schema``.
+FEATURE_NAMES_42_PRE_REM016C: Tuple[str, ...] = (
     "flow_duration", "packet_count", "avg_packet_size", "bytes_total", "byte_rate",
     "packets_fwd", "packets_rev", "bytes_fwd", "bytes_rev", "fwd_rev_ratio",
     "tcp_flags_count", "tcp_syn_count", "tcp_fin_count", "tcp_rst_count",
@@ -143,6 +168,10 @@ FEATURE_NAMES: Tuple[str, ...] = (
     "active_time_mean", "idle_time_mean", "flow_iat_mean", "flow_iat_std",
 )
 
+FEATURE_NAMES: Tuple[str, ...] = tuple(
+    f for f in FEATURE_NAMES_42_PRE_REM016C if f not in BLACKLISTED_FEATURES_REM016C
+)
+
 # REM-014 pruned features — kept here as documentation / for downstream
 # code that needs to reject legacy 46-wide artifacts cleanly.
 PRUNED_FEATURES_REM014: Tuple[str, ...] = (
@@ -152,10 +181,23 @@ PRUNED_FEATURES_REM014: Tuple[str, ...] = (
     "dst_port_well_known",
 )
 
+# Bumped each time FEATURE_NAMES changes shape. Version 3 = REM-016c
+# post-time-pruning (35-wide). On-disk artefacts persist this in their
+# manifest; the schema guard rejects loads where it is unset or stale.
+SCHEMA_VERSION: int = 3
+
 NUM_FEATURES: int = len(FEATURE_NAMES)
-assert NUM_FEATURES == 42, (
-    f"REM-014 expects NUM_FEATURES == 42, got {NUM_FEATURES}. "
-    f"Update FEATURE_NAMES intentionally and bump model artifact version."
+assert NUM_FEATURES == 35, (
+    f"REM-016c expects NUM_FEATURES == 35, got {NUM_FEATURES}. "
+    f"Update FEATURE_NAMES intentionally, bump SCHEMA_VERSION, "
+    f"and re-train (REM-016/016b/016c artefacts)."
+)
+assert all(f not in FEATURE_NAMES for f in BLACKLISTED_FEATURES_REM016C), (
+    "REM-016c invariant violated: a blacklisted feature appears in "
+    "FEATURE_NAMES. Edit BLACKLISTED_FEATURES_REM016C, not FEATURE_NAMES."
+)
+assert all(f not in FEATURE_NAMES for f in PRUNED_FEATURES_REM014), (
+    "REM-014 invariant violated: a fingerprint-quartet feature reappeared."
 )
 
 
@@ -226,8 +268,11 @@ __all__ = [
     "NUM_CLASSES",
     "LABEL_TO_CLASS_ID",
     "FEATURE_NAMES",
+    "FEATURE_NAMES_42_PRE_REM016C",
     "NUM_FEATURES",
+    "SCHEMA_VERSION",
     "PRUNED_FEATURES_REM014",
+    "BLACKLISTED_FEATURES_REM016C",
     "MINIMUM_SAMPLES_PER_CLASS",
     "UNKNOWN_CLASS_NAME",
     "compute_class_support",
