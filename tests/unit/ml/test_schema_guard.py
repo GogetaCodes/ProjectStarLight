@@ -49,11 +49,13 @@ class TestSchemaGuard:
         scaler.n_features_in_ = 196  # 2026-04-23 artifact width
         mgr.anomaly_detector = MagicMock(scaler=scaler)
 
-        with caplog.at_level("WARNING"):
+        with caplog.at_level("ERROR"):
             mgr._enforce_feature_schema()
 
         assert mgr.anomaly_detector is None
-        assert any("Anomaly detector disabled" in m for m in caplog.messages)
+        assert any("FeatureCountMismatchError" in m for m in caplog.messages)
+        # REM-014: 196 must be tagged as the pre-canonical legacy width.
+        assert any("REM-001" in m for m in caplog.messages)
 
     def test_keeps_anomaly_detector_when_width_matches(self):
         mgr = _make_manager()
@@ -72,11 +74,41 @@ class TestSchemaGuard:
         booster.num_features.return_value = 196
         mgr.threat_classifier = MagicMock(model=booster)
 
-        with caplog.at_level("WARNING"):
+        with caplog.at_level("ERROR"):
             mgr._enforce_feature_schema()
 
         assert mgr.threat_classifier is None
-        assert any("Threat classifier disabled" in m for m in caplog.messages)
+        assert any("FeatureCountMismatchError" in m for m in caplog.messages)
+        assert any("threat_classifier" in m for m in caplog.messages)
+
+    def test_rejects_rem001b_46_wide_artifact(self, caplog):
+        """REM-014: the pre-pruning 46-wide artefact must be rejected with
+        the REM-001b/REM-001d provenance tag so operators can see it is
+        the fingerprint-quartet schema, not the pre-canonical 196-wide."""
+        mgr = _make_manager()
+        booster = MagicMock()
+        booster.num_features.return_value = 46
+        mgr.threat_classifier = MagicMock(model=booster)
+
+        with caplog.at_level("ERROR"):
+            mgr._enforce_feature_schema()
+
+        assert mgr.threat_classifier is None
+        joined = "\n".join(caplog.messages)
+        assert "FeatureCountMismatchError" in joined
+        assert "REM-001b" in joined or "REM-001d" in joined
+        # Must surface the fail-closed semantics so operators understand the
+        # scoring path falls through to UNKNOWN.
+        assert "UNKNOWN" in joined
+
+    def test_canonical_width_is_42_post_rem014(self):
+        """REM-014: NUM_FEATURES is the load-bearing constant. If anyone
+        intentionally changes it we want this test to fail loudly so the
+        ledger / model-version bump is forced."""
+        assert NUM_FEATURES == 42, (
+            f"REM-014 expects NUM_FEATURES == 42 (post-fingerprint pruning); "
+            f"got {NUM_FEATURES}. Bump model artefact version intentionally."
+        )
 
     def test_keeps_threat_classifier_when_width_matches(self):
         mgr = _make_manager()

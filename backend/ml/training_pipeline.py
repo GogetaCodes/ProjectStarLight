@@ -10,7 +10,19 @@ import numpy as np
 import pandas as pd
 from typing import Tuple, Optional, Dict, List
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+# REM-014: switched StandardScaler → QuantileTransformer. StandardScaler
+# subtracts the per-feature mean and divides by std-dev, so any per-dataset
+# offset in mean/variance (lab-bias features such as flow_duration,
+# inter_arrival_mean, payload_size_fwd) survives scaling and the booster
+# learns to use it as a dataset-identity proxy (REM-013: adversarial
+# ROC-AUC = 1.0000). QuantileTransformer maps each feature to its
+# empirical CDF then to the standard normal inverse-CDF, so the marginals
+# of CICIDS and UNSW collapse onto the same N(0,1) shape and tail
+# outliers cannot dominate. ``output_distribution='normal'`` is the
+# Master-Prompt-mandated configuration; ``n_quantiles=1000`` is the
+# documented compromise between fidelity and the 3M-row merged-frame
+# fit cost.
+from sklearn.preprocessing import QuantileTransformer
 from sklearn.utils.class_weight import compute_sample_weight
 import joblib
 import torch
@@ -107,9 +119,8 @@ def _cicids_to_canonical(df: "pd.DataFrame") -> "pd.DataFrame":
         "payload_size_fwd": bytes_fwd,
         "payload_size_rev": bytes_rev,
         "packet_size_mean": col('Packet Length Mean'),
-        "packet_size_std": col('Packet Length Std'),
-        "packet_size_min": col('Min Packet Length'),
-        "packet_size_max": col('Max Packet Length'),
+        # REM-014: packet_size_std / _min / _max pruned (lab-bias — UNSW
+        # zero-fills these by construction, so they leaked dataset identity).
         "inter_arrival_mean": col('Flow IAT Mean'),
         "inter_arrival_std": col('Flow IAT Std'),
         "packet_rate_mean": col('Flow Packets/s'),
@@ -117,9 +128,8 @@ def _cicids_to_canonical(df: "pd.DataFrame") -> "pd.DataFrame":
         "packet_rate_std": pd.Series(0.0, index=df.index, dtype=np.float32),
         # Source port is not retained in CICIDS2017 aggregates; destination
         # port column exists but is sometimes absent from merged day CSVs.
-        # Fall through to 0 via col().
+        # REM-014: dst_port_well_known pruned (zero-filled in UNSW projection).
         "src_port_well_known": pd.Series(0.0, index=df.index, dtype=np.float32),
-        "dst_port_well_known": (col('Destination Port').between(1, 1024)).astype(np.float32),
         "src_port_ephemeral": pd.Series(0.0, index=df.index, dtype=np.float32),
         "dst_port_ephemeral": (col('Destination Port').between(49152, 65535)).astype(np.float32),
         "connection_established": ((syn > 0) & (ack > 0)).astype(np.float32),
@@ -272,17 +282,16 @@ def _unsw_to_canonical(df: "pd.DataFrame") -> "pd.DataFrame":
         "payload_size_fwd": sbytes,
         "payload_size_rev": dbytes,
         "packet_size_mean": pkt_size_mean,
-        # No per-packet stddev/min/max in UNSW aggregates.
-        "packet_size_std": pd.Series(0.0, index=df.index, dtype=np.float32),
-        "packet_size_min": pd.Series(0.0, index=df.index, dtype=np.float32),
-        "packet_size_max": pd.Series(0.0, index=df.index, dtype=np.float32),
+        # REM-014: packet_size_std / _min / _max pruned (UNSW provides no
+        # per-packet aggregate; they were zero-filled and acted as an
+        # "is_unsw" marker in the adversarial validation, REM-013).
         "inter_arrival_mean": iat_mean,
         "inter_arrival_std": iat_std,
         "packet_rate_mean": packet_count / duration.where(duration > 0, 1.0),
         "packet_rate_std": pd.Series(0.0, index=df.index, dtype=np.float32),
         # UNSW does not retain port numbers in the pre-split files.
+        # REM-014: dst_port_well_known pruned for the same reason.
         "src_port_well_known": pd.Series(0.0, index=df.index, dtype=np.float32),
-        "dst_port_well_known": pd.Series(0.0, index=df.index, dtype=np.float32),
         "src_port_ephemeral": pd.Series(0.0, index=df.index, dtype=np.float32),
         "dst_port_ephemeral": pd.Series(0.0, index=df.index, dtype=np.float32),
         "connection_established": conn_established,
@@ -408,8 +417,10 @@ class ModelTrainingPipeline:
         self.dataset_dir = dataset_dir
         self.output_dir = output_dir
         self.device = gpu_manager.get_device()
-        # Shared scaler fitted during prepare_cicids2017 and persisted alongside models
-        self._pipeline_scaler: Optional[StandardScaler] = None
+        # Shared scaler fitted during prepare_*() and persisted alongside
+        # models. REM-014: was StandardScaler — see module-level import
+        # comment for the rationale behind QuantileTransformer.
+        self._pipeline_scaler: Optional[QuantileTransformer] = None
         self._n_train_samples: int = 0
         self._n_features: int = 0
 
@@ -488,14 +499,28 @@ class ModelTrainingPipeline:
             len(X), X.shape[1], df.shape[1] - 2,
         )
 
-        # Normalise and persist the scaler so inference uses identical transforms
-        scaler = StandardScaler()
+        # REM-014: QuantileTransformer-based normalisation. Fit clamps
+        # n_quantiles to len(X) so small-dataset smoke tests don't trip
+        # the sklearn warning. Output is bounded to ~‖x‖∞ ≤ 5.2 (the
+        # 6σ tails of the standard normal under 1000 quantiles), which
+        # the REM-014 acceptance test enforces.
+        n_q = min(1000, len(X)) if len(X) > 0 else 1
+        scaler = QuantileTransformer(
+            output_distribution='normal',
+            n_quantiles=n_q,
+            subsample=200_000,
+            random_state=42,
+            copy=False,
+        )
         X = scaler.fit_transform(X)
         self._pipeline_scaler = scaler
         self._n_features = X.shape[1]
         scaler_path = os.path.join(self.output_dir, 'pipeline_scaler.pkl')
         joblib.dump(scaler, scaler_path)
-        logger.info(f"Pipeline scaler saved to {scaler_path}")
+        logger.info(
+            "Pipeline scaler saved to %s (QuantileTransformer, n_quantiles=%d, REM-014)",
+            scaler_path, n_q,
+        )
 
         return X, y
 
@@ -564,7 +589,15 @@ class ModelTrainingPipeline:
                 df_test.drop(columns=['threat_class'], errors='ignore')
             ).values
 
-        scaler = StandardScaler()
+        # REM-014: QuantileTransformer (see module-level import comment).
+        n_q = min(1000, len(X_tr)) if len(X_tr) > 0 else 1
+        scaler = QuantileTransformer(
+            output_distribution='normal',
+            n_quantiles=n_q,
+            subsample=200_000,
+            random_state=42,
+            copy=False,
+        )
         X_tr = scaler.fit_transform(X_tr)
         if X_te is not None:
             X_te = scaler.transform(X_te)
@@ -884,7 +917,22 @@ class ModelTrainingPipeline:
         X_all = np.vstack([X_cic, X_unsw_train]).astype(np.float32)
         y_all = np.concatenate([y_cic, y_unsw_train]).astype(np.int64)
 
-        scaler = StandardScaler()
+        # REM-014: QuantileTransformer fit on the *merged* matrix. This is
+        # the load-bearing step for cross-dataset CDF alignment — fitting
+        # on the union means each feature's quantiles are computed across
+        # both source distributions, so post-transform the per-dataset
+        # marginals collapse onto the same N(0,1) shape. A per-dataset fit
+        # would defeat the purpose (each dataset would still occupy its
+        # own region of the scaled space and the adversarial AUC would
+        # remain ≈ 1.0).
+        n_q = min(1000, len(X_all)) if len(X_all) > 0 else 1
+        scaler = QuantileTransformer(
+            output_distribution='normal',
+            n_quantiles=n_q,
+            subsample=200_000,
+            random_state=42,
+            copy=False,
+        )
         X_all = scaler.fit_transform(X_all)
         if X_unsw_test is not None:
             X_unsw_test = scaler.transform(X_unsw_test).astype(np.float32)
