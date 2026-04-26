@@ -39,6 +39,7 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import QuantileTransformer
 
 # Make the in-tree pipeline helpers importable both as `backend.ml.*`
 # (host run with PYTHONPATH=.) and as `ml.*` (inside the container, where
@@ -126,6 +127,42 @@ def load_unsw(unsw_dir: str, sample: Optional[int]) -> pd.DataFrame:
         proj = proj.sample(n=sample, random_state=42).reset_index(drop=True)
     log.info("UNSW: %d rows × %d canonical features", len(proj), proj.shape[1])
     return proj
+
+
+def _apply_quantile_alignment(
+    X_cic: pd.DataFrame, X_unsw: pd.DataFrame, *, random_state: int = 42
+) -> tuple:
+    """Fit QuantileTransformer on the merged frame (REM-014 pattern) and
+    return per-source DataFrames in the QT-scaled space.
+
+    Mirrors `prepare_combined()` in backend/ml/training_pipeline.py: a
+    single QT is fit on the concatenated CIC+UNSW frame so per-feature
+    CDFs are aligned across datasets. Gate 2 of REM-016 explicitly
+    requires running the adversarial check on this *deployed* feature
+    space, not on raw projections.
+    """
+    if list(X_cic.columns) != list(X_unsw.columns):
+        raise ValueError("Column mismatch -- both frames must share FEATURE_NAMES order")
+    cols = list(X_cic.columns)
+    merged = pd.concat([X_cic, X_unsw], ignore_index=True).astype(np.float32)
+    n = len(merged)
+    qt = QuantileTransformer(
+        output_distribution="normal",
+        n_quantiles=min(1000, n),
+        subsample=200_000,
+        random_state=random_state,
+    )
+    Z = qt.fit_transform(merged.values)
+    Z = np.nan_to_num(Z, nan=0.0, posinf=0.0, neginf=0.0)
+    Z_cic = pd.DataFrame(Z[: len(X_cic)], columns=cols)
+    Z_unsw = pd.DataFrame(Z[len(X_cic) :], columns=cols)
+    log.info(
+        "QT-aligned: |Z|_inf=%.3f  CIC mean=%.3f std=%.3f  UNSW mean=%.3f std=%.3f",
+        float(np.max(np.abs(Z))),
+        float(Z_cic.values.mean()), float(Z_cic.values.std()),
+        float(Z_unsw.values.mean()), float(Z_unsw.values.std()),
+    )
+    return Z_cic, Z_unsw
 
 
 # ---------------------------------------------------------------------------
@@ -303,6 +340,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument(
         "--test-size", type=float, default=0.2, help="Held-out fraction"
     )
+    p.add_argument(
+        "--apply-qt",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Fit a QuantileTransformer on the merged frame before the "
+             "adversarial fit (mirrors the deployed REM-014 pipeline). "
+             "Default: True. Use --no-apply-qt to reproduce the original "
+             "REM-013 raw-projection baseline.",
+    )
     args = p.parse_args(argv)
 
     log.info("REM-013 adversarial validation starting")
@@ -310,6 +356,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     X_cic = load_cicids(args.cic_dir, args.sample)
     X_unsw = load_unsw(args.unsw_dir, args.sample)
+
+    if args.apply_qt:
+        log.info("Applying QuantileTransformer alignment (REM-014 pipeline)")
+        X_cic, X_unsw = _apply_quantile_alignment(X_cic, X_unsw)
+    else:
+        log.info("Skipping QT alignment -- raw-projection baseline mode")
 
     result = adversarial_validate(
         X_cic, X_unsw,

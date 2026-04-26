@@ -151,6 +151,14 @@ class AnomalyDetectionEngine:
         self.if_threshold = 0.5  # Isolation Forest anomaly threshold
         self.ae_threshold = 0.05  # Autoencoder reconstruction error threshold
         self.ensemble_threshold = 0.7  # Combined score threshold
+        # REM-015: OOD telemetry. ``recon_p95_train`` mirrors
+        # ``ae_threshold`` (set to the 95th percentile of training
+        # reconstruction error during ``train()``) and is the trigger the
+        # ensemble re-weighter uses to detect out-of-distribution flows.
+        # ``recon_p99_train`` is exposed for diagnostics so operators can
+        # see how far past the OOD bound a flow scored.
+        self.recon_p95_train: float = 0.0
+        self.recon_p99_train: float = 0.0
 
     def train(self, X_train: np.ndarray, epochs: int = 50, batch_size: int = 64,
               learning_rate: float = 0.001, contamination: float = 0.05):
@@ -229,6 +237,13 @@ class AnomalyDetectionEngine:
             X_tensor = torch.FloatTensor(X_scaled).to(self.device)
             ae_errors = self.autoencoder.anomaly_score(X_tensor).cpu().numpy()
             self.ae_threshold = np.percentile(ae_errors, 95)
+            # REM-015: persist explicit train-set percentiles for the
+            # downstream OOD-aware ensemble re-weighter. p95 is the OOD
+            # trigger (==ae_threshold by construction); p99 is exposed for
+            # operator diagnostics so the magnitude of the OOD excursion
+            # is visible in /readyz / flow detail telemetry.
+            self.recon_p95_train = float(self.ae_threshold)
+            self.recon_p99_train = float(np.percentile(ae_errors, 99))
             logger.info(f"Autoencoder threshold set to {self.ae_threshold:.6f}")
 
         # Switch to eval mode — BatchNorm uses running statistics for single-sample inference
@@ -273,6 +288,16 @@ class AnomalyDetectionEngine:
         ensemble_scores = 0.4 * if_probs + 0.6 * ae_probs
         is_anomalous = ensemble_scores > self.ensemble_threshold
 
+        # REM-015: OOD signal for the dynamic ensemble re-weighter. A
+        # flow is OOD when its reconstruction error exceeds the 95th
+        # percentile observed on the training-set normal flows. The
+        # ratio is reported unclipped so callers can grade the OOD
+        # excursion (1.0 = at p95, > 2.0 = severely OOD).
+        denom_ood = max(float(self.recon_p95_train or self.ae_threshold), 1e-9)
+        recon_error = float(ae_errors[0])
+        recon_ratio = recon_error / denom_ood
+        is_ood = recon_ratio >= 1.0
+
         return {
             'ensemble_score': float(ensemble_scores[0]),
             'isolation_forest_score': float(if_probs[0]),
@@ -280,7 +305,11 @@ class AnomalyDetectionEngine:
             'is_anomalous': bool(is_anomalous[0]),
             'confidence': float(max(if_probs[0], ae_probs[0])),
             'method': 'ensemble',
-            'timestamp': datetime.now(timezone.utc).isoformat()
+            'timestamp': datetime.now(timezone.utc).isoformat(),
+            # REM-015
+            'recon_error': recon_error,
+            'recon_error_ratio_p95': recon_ratio,
+            'is_ood': bool(is_ood),
         }
 
     def predict_batch(self, X: np.ndarray) -> np.ndarray:
@@ -374,7 +403,10 @@ class AnomalyDetectionEngine:
         config = {
             'if_threshold': self.if_threshold,
             'ae_threshold': self.ae_threshold,
-            'ensemble_threshold': self.ensemble_threshold
+            'ensemble_threshold': self.ensemble_threshold,
+            # REM-015
+            'recon_p95_train': float(self.recon_p95_train or self.ae_threshold),
+            'recon_p99_train': float(self.recon_p99_train or 0.0),
         }
         import json
         config_path = os.path.join(model_dir, 'anomaly_config.json')
@@ -412,6 +444,13 @@ class AnomalyDetectionEngine:
             engine.if_threshold = config['if_threshold']
             engine.ae_threshold = config['ae_threshold']
             engine.ensemble_threshold = config['ensemble_threshold']
+            # REM-015: legacy artefacts predating REM-015 won't carry the
+            # OOD percentiles — fall back to ae_threshold so the OOD
+            # trigger still fires consistently with predict()'s default.
+            engine.recon_p95_train = float(
+                config.get('recon_p95_train', config['ae_threshold'])
+            )
+            engine.recon_p99_train = float(config.get('recon_p99_train', 0.0))
 
         logger.info(f"Anomaly detection models loaded from {model_dir}")
         return engine

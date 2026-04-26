@@ -8,7 +8,7 @@ import os
 import json
 import time
 import threading
-from typing import Dict, Optional, List
+from typing import Dict, Optional, List, Tuple
 from datetime import datetime, timezone
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -699,7 +699,15 @@ class MLModelManager:
                 'scores': {
                     'ensemble_score': result['ensemble_score'],
                     'is_anomalous': result['is_anomalous'],
-                    'confidence': result['confidence']
+                    'confidence': result['confidence'],
+                    # REM-015: forward OOD telemetry so the ensemble
+                    # re-weighter and downstream observability surfaces
+                    # (flow detail modal, /readyz) can see the trigger.
+                    'is_ood': bool(result.get('is_ood', False)),
+                    'recon_error': float(result.get('recon_error', 0.0)),
+                    'recon_error_ratio_p95': float(
+                        result.get('recon_error_ratio_p95', 0.0)
+                    ),
                 },
                 'time_ms': inference_time
             }
@@ -841,56 +849,138 @@ class MLModelManager:
             logger.error(f"Signature scoring error: {e}")
             return None
 
+    # ------------------------------------------------------------------
+    # REM-015: OOD-aware dynamic ensemble re-weighting.
+    # ------------------------------------------------------------------
+    # Static weights (all sum to 1.0) used for in-distribution flows.
+    # Order is the historical Phase-4 ensemble layout, kept here as a
+    # named map so the re-weighter can adjust individual arms without
+    # touching the unaffected ones (signature, behavioural, payload).
+    _STATIC_ENSEMBLE_WEIGHTS: Dict[str, float] = {
+        'anomaly':        0.15,
+        'classification': 0.35,
+        'payload':        0.20,
+        'behavioral':     0.15,
+        'signature':      0.15,
+    }
+    # Per-arm shift applied when the anomaly engine reports is_ood=True.
+    # The XGBoost classifier is the arm REM-013 showed over-trusts inside
+    # the lab manifold; on flows whose feature vector is far outside the
+    # training distribution it is the arm most likely to hallucinate, so
+    # we discount it and lift the unsupervised anomaly arm correspondingly.
+    # Signature / behavioural / payload arms are *not* shifted: signatures
+    # are exact-match (correctness independent of distribution), behavioural
+    # is profile-relative (also distribution-agnostic), and payload is a
+    # CNN over byte-level features that does not share the tabular
+    # feature-space leakage of the XGBoost arm.
+    _OOD_WEIGHT_DELTAS: Dict[str, float] = {
+        'classification': -0.15,
+        'anomaly':        +0.15,
+    }
+    # REM-015 spec cap: dynamic shift on any single arm bounded at 15pp.
+    _OOD_MAX_SHIFT_PP: float = 0.15
+
     def _ensemble_threat_score(self, scores: Dict) -> float:
+        """Combine model scores into a single threat score in [0, 1].
+
+        REM-015 — OOD-aware dynamic re-weighting. The static weights
+        (anomaly 15 / classifier 35 / payload 20 / behavioural 15 /
+        signature 15) are calibrated for the in-distribution case. When
+        the anomaly engine reports ``is_ood=True`` (reconstruction error
+        ≥ ``recon_p95_train``, persisted in ``anomaly_config.json`` by
+        the training pipeline), the classifier weight is shifted off
+        (35 → 20) and onto the anomaly arm (15 → 30) for that flow only.
+        The shift is bounded by ``_OOD_MAX_SHIFT_PP`` so signature and
+        behavioural arms are never starved — they retain their full
+        static weight regardless of the OOD verdict, because they are
+        distribution-agnostic by construction.
+
+        BENIGN-confidence inversion: the classifier reports its raw
+        confidence in the *predicted* label; only when the predicted
+        label is a threat class do we want that as a *threat* signal.
+        For BENIGN we use ``1 - confidence`` so a high-confidence BENIGN
+        produces a low ensemble threat contribution.
         """
-        Combine model scores into single threat score (0-1).
-        Updated weights (Phase 4):
-        - Anomaly: 15%
-        - Classifier: 35%
-        - Payload: 20%
-        - Behavioral: 15%
-        - Signature: 15% (NEW)
-        """
-        weighted_scores = []
+        anomaly_block = scores.get('anomaly') or {}
+        # OOD trigger — default False if the anomaly arm is disabled or a
+        # legacy artefact predating REM-015 produced no is_ood field.
+        is_ood = bool(anomaly_block.get('is_ood', False))
+        weights = self._resolve_ensemble_weights(is_ood=is_ood)
 
-        if scores.get('anomaly') and scores['anomaly'].get('ensemble_score'):
+        weighted_scores: List[Tuple[float, float]] = []
+
+        if anomaly_block.get('ensemble_score') is not None:
             weighted_scores.append(
-                (scores['anomaly']['ensemble_score'], 0.15)  # 15% weight (reduced from 20%)
+                (float(anomaly_block['ensemble_score']), weights['anomaly'])
             )
 
-        if scores.get('classification') and scores['classification'].get('confidence'):
-            predicted_class = scores['classification'].get('predicted_class', 'BENIGN')
-            confidence = scores['classification']['confidence']
-            # Only treat classifier confidence as a threat signal when predicting a threat class.
-            # Treating BENIGN confidence as threat score would invert the signal.
-            threat_confidence = confidence if predicted_class != 'BENIGN' else (1.0 - confidence)
+        cls_block = scores.get('classification') or {}
+        if cls_block.get('confidence') is not None:
+            predicted_class = cls_block.get('predicted_class', 'BENIGN')
+            confidence = float(cls_block['confidence'])
+            threat_confidence = (
+                confidence if predicted_class != 'BENIGN' else (1.0 - confidence)
+            )
             weighted_scores.append(
-                (float(np.clip(threat_confidence, 0.0, 1.0)), 0.35)  # 35% weight
+                (float(np.clip(threat_confidence, 0.0, 1.0)),
+                 weights['classification'])
             )
 
-        if scores.get('payload') and scores['payload'].get('malicious_probability'):
+        payload_block = scores.get('payload') or {}
+        if payload_block.get('malicious_probability') is not None:
             weighted_scores.append(
-                (scores['payload']['malicious_probability'], 0.20)  # 20% weight (reduced from 25%)
+                (float(payload_block['malicious_probability']),
+                 weights['payload'])
             )
 
-        if scores.get('behavioral') and scores['behavioral'].get('overall_risk'):
+        behavioral_block = scores.get('behavioral') or {}
+        if behavioral_block.get('overall_risk') is not None:
             weighted_scores.append(
-                (scores['behavioral']['overall_risk'], 0.15)  # 15% weight (unchanged)
+                (float(behavioral_block['overall_risk']),
+                 weights['behavioral'])
             )
 
-        if scores.get('signature') and scores['signature'].get('signature_score') is not None:
+        signature_block = scores.get('signature') or {}
+        if signature_block.get('signature_score') is not None:
             weighted_scores.append(
-                (scores['signature']['signature_score'], 0.15)  # 15% weight (NEW)
+                (float(signature_block['signature_score']),
+                 weights['signature'])
             )
 
         if not weighted_scores:
             return 0.0
 
-        # Weighted average
         total_weight = sum(w for _, w in weighted_scores)
         ensemble = sum(s * w for s, w in weighted_scores) / total_weight
-
         return float(ensemble)
+
+    def _resolve_ensemble_weights(self, *, is_ood: bool) -> Dict[str, float]:
+        """Return the per-arm weight map for this scoring call.
+
+        REM-015: when ``is_ood=True`` apply ``_OOD_WEIGHT_DELTAS`` with
+        each per-arm shift clamped by ``_OOD_MAX_SHIFT_PP`` (the spec
+        cap). After clamping the resulting weights are re-normalised so
+        the final map still sums to 1.0 — important because the floating
+        sum of static-weights + per-arm caps would otherwise drift the
+        downstream weighted-average denominator. Returns the static map
+        unchanged when not OOD.
+        """
+        if not is_ood:
+            return dict(self._STATIC_ENSEMBLE_WEIGHTS)
+
+        weights = dict(self._STATIC_ENSEMBLE_WEIGHTS)
+        cap = float(self._OOD_MAX_SHIFT_PP)
+        for arm, raw_delta in self._OOD_WEIGHT_DELTAS.items():
+            # Clamp |delta| to the spec bound so a future tuning of
+            # _OOD_WEIGHT_DELTAS cannot accidentally produce a > 15pp
+            # swing without also revisiting the bound.
+            delta = max(-cap, min(cap, float(raw_delta)))
+            weights[arm] = max(0.0, weights[arm] + delta)
+        # Re-normalise to 1.0 (defensive: deltas are designed to sum to 0,
+        # but capping can break that invariant if a future delta exceeds
+        # the bound).
+        total = sum(weights.values()) or 1.0
+        return {k: v / total for k, v in weights.items()}
 
     def _recommend_action(self, threat_score: float, scores: Dict) -> str:
         """
