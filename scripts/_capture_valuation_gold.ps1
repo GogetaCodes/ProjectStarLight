@@ -74,7 +74,7 @@ function Resolve-EditcapPath {
 function Get-TsharkInterfaceTable {
     # Parse `tshark -D` into [ordered] entries: tshark_index, device_path, friendly_name, guid.
     $raw = & (Resolve-TsharkPath) -D 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "tshark -D exited $LASTEXITCODE: $raw" }
+    if ($LASTEXITCODE -ne 0) { throw "tshark -D exited ${LASTEXITCODE}: $raw" }
     $rows = @()
     foreach ($line in $raw) {
         # Format examples:
