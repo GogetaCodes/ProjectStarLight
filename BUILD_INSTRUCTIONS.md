@@ -171,9 +171,9 @@ Before building, verify your environment meets these requirements:
 - OS: Windows 11 Professional/Enterprise (for Hyper-V)
       Ubuntu 22.04 LTS or CentOS Stream 9 (native Linux)
 - Docker: 20.10+ with Docker Compose 2.0+
-- NVIDIA Driver: 545+ (for GPU systems)
-- CUDA Toolkit: 12.2+ (for GPU development)
-- cuDNN: 8.6+ (optional, for advanced ML ops)
+- NVIDIA Driver: 560+ (required by the CUDA 12.6 base image; older drivers will fail container start)
+- CUDA Toolkit: 12.6+ (only needed on the host for nvidia-smi / debugging; the runtime ships in the container)
+- cuDNN: bundled with the torch 2.5 wheels (cuDNN 9); no host install required
 - Python: 3.11 (installed via Docker, not required on host)
 - Git: 2.30+
 ```
@@ -189,7 +189,7 @@ docker-compose --version
 nvidia-smi
 
 # Check NVIDIA Container Runtime (if GPU available)
-docker run --rm --gpus all nvidia/cuda:12.2-base nvidia-smi
+docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu22.04 nvidia-smi
 ```
 
 ---
@@ -205,7 +205,7 @@ The AI Firewall stack requires Linux kernel features (raw sockets, eBPF, `libpca
 | Windows 10 | 21H2+ (Build 19044+) | or Windows 11 |
 | WSL2 kernel | 5.15+ | Updated via `wsl --update` |
 | Docker Desktop | 4.20+ | WSL2 backend enabled |
-| NVIDIA Driver (GPU) | 545+ | Windows-side only — do NOT install in WSL |
+| NVIDIA Driver (GPU) | 560+ | Windows-side only — do NOT install in WSL. Required by the CUDA 12.6 base image. |
 | Git for Windows | 2.30+ | Optional; Git inside WSL is preferred |
 
 > **Note:** Do not install the NVIDIA CUDA toolkit inside WSL manually. Docker Desktop with the NVIDIA Container Toolkit handles GPU passthrough automatically once the Windows driver is installed.

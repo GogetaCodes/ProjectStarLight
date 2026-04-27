@@ -1,4 +1,10 @@
-FROM nvidia/cuda:12.1.0-cudnn8-runtime-ubuntu22.04
+# Base: nvidia/cuda 12.6.3 + cuDNN 9 runtime on Ubuntu 22.04.
+# Pinned by digest for SSDLC reproducibility; bump only via the
+# documented image-refresh procedure (DEPLOYMENT.md).
+#
+# Tag at pin time: nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04 (linux/amd64)
+# Min host driver: NVIDIA R560 (Linux) / R560 (Windows + WSL2).
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04@sha256:46cb48a4abfbc40c836fe57bc05a07101b6458fffc63bbdfd6a50db98c9358bd
 
 WORKDIR /app
 
@@ -26,12 +32,13 @@ RUN pip install --upgrade pip
 COPY backend/requirements.txt .
 
 # Install Python dependencies.
-# torch/torchvision/torchaudio are pinned to CUDA 12.1 wheels so the container
-# uses the NVIDIA GPU exposed via docker-compose `deploy.resources.devices`.
+# torch/torchvision/torchaudio are pinned to CUDA 12.4 wheels; those wheels
+# are forward-compatible with the CUDA 12.6 runtime in the base image and
+# bundle their own cuDNN 9, so we do not depend on the system cuDNN ABI.
 # The PyPI default wheels are CPU-only, hence the explicit --extra-index-url.
 RUN pip install --no-cache-dir \
-        --extra-index-url https://download.pytorch.org/whl/cu121 \
-        torch==2.1.1+cu121 torchvision==0.16.1+cu121 torchaudio==2.1.1+cu121 \
+        --extra-index-url https://download.pytorch.org/whl/cu124 \
+        torch==2.5.1+cu124 torchvision==0.20.1+cu124 torchaudio==2.5.1+cu124 \
     && pip install --no-cache-dir -r requirements.txt
 
 # Copy backend source

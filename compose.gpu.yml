@@ -2,26 +2,27 @@
 # AEGIS AI Firewall — GPU override.
 # Usage: docker compose -f docker-compose.yml -f compose.gpu.yml up -d --wait
 # Requires NVIDIA Container Toolkit on the host.
+#
+# The backend's GPU device reservation lives in docker-compose.yml so that
+# it is honoured regardless of whether this overlay is applied (the base
+# Dockerfile pulls torch+cu124 wheels and expects a GPU at runtime). This
+# overlay only flips the GPU_ENABLED toggle on; it intentionally does NOT
+# add a second `deploy.resources.reservations.devices` entry, because
+# Compose merges device lists by *append* rather than replace, which would
+# stack two reservations on multi-GPU hosts and defeat `count: 1`.
+#
+# The capture-service is pure-Python packet ingest (no torch / no CUDA);
+# reserving a GPU for it on a single-GPU host previously caused the stack
+# to fail to start because the backend already claimed the device.
 
 services:
   backend:
     environment:
       GPU_ENABLED: "true"
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
 
   capture-service:
+    # No GPU reservation — capture-service has no CUDA code path
+    # (Dockerfile.capture is python:3.11-slim). GPU_ENABLED stays "false"
+    # as declared in docker-compose.yml.
     environment:
-      GPU_ENABLED: "true"
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+      GPU_ENABLED: "false"
