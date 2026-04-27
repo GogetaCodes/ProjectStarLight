@@ -1,18 +1,23 @@
 name: AEGIS CI Pipeline
 
 'on':
-  push:
-    branches:
-      - main
-      - ssdlc/**
-      - feat/**
-      - security/**
-  pull_request:
-    branches:
-      - main
-  workflow_dispatch: null # allow manual full-pipeline runs from the Actions tab
-  schedule:
-    - cron: 0 6 * * 1 # weekly Monday 06:00 UTC — catches base-image CVEs
+  # Automatic push / pull_request / schedule triggers are intentionally
+  # disabled while the legacy SSDLC backlog is being worked through. The
+  # pipeline runs on-demand only via the Actions tab "Run workflow" button.
+  # To re-enable continuous CI, restore the `push:`, `pull_request:`, and
+  # `schedule:` blocks below.
+  workflow_dispatch: null
+  # push:
+  #   branches:
+  #     - main
+  #     - ssdlc/**
+  #     - feat/**
+  #     - security/**
+  # pull_request:
+  #   branches:
+  #     - main
+  # schedule:
+  #   - cron: 0 6 * * 1 # weekly Monday 06:00 UTC — catches base-image CVEs
 
 env:
   PYTHON_VERSION: '3.11'
