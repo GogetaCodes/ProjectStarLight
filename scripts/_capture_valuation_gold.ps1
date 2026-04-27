@@ -18,8 +18,10 @@
     Output directory for the PCAPs + manifest. Default: G:\aegis-data\valuation_gold_set.
 
 .PARAMETER InterfaceIndex
-    Optional NIC ifIndex (Get-NetAdapter). If omitted, the highest-throughput
-    physical "Up" adapter is auto-selected (vEthernet/Loopback/WAN-MiniPort excluded).
+    Optional **tshark** interface index (run `tshark -D` to list). If omitted,
+    the highest-throughput physical "Up" Windows NIC is auto-selected and
+    mapped to its tshark index by GUID/name. Note: this is NOT the Windows
+    `Get-NetAdapter` ifIndex -- tshark numbers its own interface table.
 
 .PARAMETER DurationSeconds
     Per-slice capture duration. Default 300 (5 min).
@@ -52,27 +54,81 @@ function Resolve-TsharkPath {
         (Get-Command tshark      -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
         Where-Object { Test-Path -LiteralPath $_ }
-    if (-not $candidates) {
+    $resolved = @($candidates) | Select-Object -First 1
+    if ([string]::IsNullOrWhiteSpace($resolved)) {
         throw "tshark.exe not found. Install Wireshark from https://www.wireshark.org/download.html (must be on PATH or under Program Files\Wireshark)."
     }
-    return $candidates[0]
+    return $resolved
 }
 
 function Resolve-EditcapPath {
     $tshark = Resolve-TsharkPath
-    $editcap = Join-Path (Split-Path -Parent $tshark) "editcap.exe"
+    if ([string]::IsNullOrWhiteSpace($tshark)) {
+        throw "Resolve-TsharkPath returned an empty value (internal error)."
+    }
+    $editcap = Join-Path -Path (Split-Path -Parent $tshark) -ChildPath "editcap.exe"
     if (-not (Test-Path -LiteralPath $editcap)) { throw "editcap.exe missing next to tshark.exe at $editcap" }
     return $editcap
 }
 
+function Get-TsharkInterfaceTable {
+    # Parse `tshark -D` into [ordered] entries: tshark_index, device_path, friendly_name, guid.
+    $raw = & (Resolve-TsharkPath) -D 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "tshark -D exited $LASTEXITCODE: $raw" }
+    $rows = @()
+    foreach ($line in $raw) {
+        # Format examples:
+        #   "6. \Device\NPF_{A37869F3-...} (Wi-Fi)"
+        #   "12. \Device\NPF_Loopback (Adapter for loopback traffic capture)"
+        if ($line -match '^\s*(\d+)\.\s+(\S+)(?:\s+\(([^)]+)\))?') {
+            $idx = [int]$Matches[1]
+            $dev = $Matches[2]
+            $friendly = if ($Matches[3]) { $Matches[3] } else { $dev }
+            $guid = if ($dev -match '\{([0-9A-Fa-f-]+)\}') { $Matches[1].ToUpper() } else { $null }
+            $rows += [pscustomobject]@{
+                TsharkIndex  = $idx
+                DevicePath   = $dev
+                FriendlyName = $friendly
+                Guid         = $guid
+            }
+        }
+    }
+    return $rows
+}
+
 function Select-DefaultInterface {
+    # Pick the highest-throughput physical 'Up' Windows NIC, then map it to the
+    # tshark interface index (tshark numbers its own list independently of
+    # Windows ifIndex).
     $nics = Get-NetAdapter -ErrorAction Stop | Where-Object {
         $_.Status -eq "Up" -and
-        $_.InterfaceDescription -notmatch "(?i)loopback|virtual|miniport|hyper-?v|vmware|wsl"
+        $_.InterfaceDescription -notmatch "(?i)loopback|virtual|miniport|hyper-?v|vmware|wsl|vbox"
     } | Sort-Object -Property LinkSpeed -Descending
     if (-not $nics) { throw "No suitable physical 'Up' interface found via Get-NetAdapter." }
-    Write-Host "[+] Auto-selected interface: $($nics[0].Name) (ifIndex=$($nics[0].ifIndex), $($nics[0].LinkSpeed))"
-    return $nics[0].ifIndex
+
+    $tsharkTable = Get-TsharkInterfaceTable
+
+    foreach ($nic in $nics) {
+        $nicGuid = $null
+        if ($nic.InterfaceGuid) {
+            $nicGuid = $nic.InterfaceGuid.Trim('{', '}').ToUpper()
+        }
+        $match = $null
+        if ($nicGuid) {
+            $match = $tsharkTable | Where-Object { $_.Guid -eq $nicGuid } | Select-Object -First 1
+        }
+        if (-not $match) {
+            $match = $tsharkTable | Where-Object { $_.FriendlyName -eq $nic.Name } | Select-Object -First 1
+        }
+        if ($match) {
+            Write-Host "[+] Auto-selected interface: $($nic.Name) (Windows ifIndex=$($nic.ifIndex), tshark index=$($match.TsharkIndex), $($nic.LinkSpeed))"
+            return [int]$match.TsharkIndex
+        }
+    }
+
+    Write-Host "[!] tshark -D listing:" -ForegroundColor Yellow
+    $tsharkTable | ForEach-Object { Write-Host ("    {0,3}. {1}  -- {2}" -f $_.TsharkIndex, $_.FriendlyName, $_.DevicePath) }
+    throw "Could not map any 'Up' Windows NIC to a tshark interface index. Re-run with -InterfaceIndex <n> using one of the indices above."
 }
 
 # ---------------------------------------------------------------------------
