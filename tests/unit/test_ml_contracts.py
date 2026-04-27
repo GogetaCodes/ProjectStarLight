@@ -89,9 +89,24 @@ class TestFeatureNames:
         assert len(FEATURE_NAMES) == len(set(FEATURE_NAMES))
 
     def test_contains_basic_features(self):
-        # Spot-check a few features known to be present in CICIDS2017
+        # Spot-check that the canonical schema still carries the basic
+        # per-flow volumetric features. Note: REM-016c (SCHEMA_VERSION=3)
+        # pruned every CICFlowMeter timing/idle feature -- 'flow_duration',
+        # 'flow_iat_*', 'inter_arrival_*', and 'idle_time_*' are all
+        # blacklisted as measurement-methodology fingerprints, so they
+        # MUST NOT appear here. Use REM-016c-surviving names only.
         names_lower = {n.lower() for n in FEATURE_NAMES}
-        # At least one of these should be present
-        flow_features = {"flow_duration", "total_fwd_packets", "total_backward_packets",
-                         "fwd_packet_length_mean", "bwd_packet_length_mean"}
-        assert flow_features & names_lower, "Expected basic flow features in FEATURE_NAMES"
+        flow_features = {
+            "packet_count",
+            "bytes_total",
+            "byte_rate",
+            "packets_fwd",
+            "packets_rev",
+            "bytes_fwd",
+            "bytes_rev",
+            "avg_packet_size",
+        }
+        assert flow_features & names_lower, (
+            "Expected basic flow-volumetric features in FEATURE_NAMES; "
+            f"got {sorted(names_lower)!r}"
+        )

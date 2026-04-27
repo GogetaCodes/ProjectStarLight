@@ -77,10 +77,17 @@ async def test_verify_api_key_header_multi_principal(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_verify_api_key_header_legacy_fallback(monkeypatch):
-    # No API_KEYS configured — legacy API_KEY from config.settings must
-    # resolve to the "default" principal.
+    # No API_KEYS configured -- legacy API_KEY from config.settings must
+    # resolve to the "default" principal. We pin BOTH the env var and the
+    # cached settings.API_KEY attribute because Pydantic BaseSettings reads
+    # the env once at module import and conftest's os.environ.setdefault
+    # may race with that in some CI orderings.
+    legacy_key = "test_api_key_minimum_32_characters_long_for_testing"
     monkeypatch.delenv("API_KEYS", raising=False)
-    req = _mk_request({"X-API-Key": "test_api_key_minimum_32_characters_long_for_testing"})
+    monkeypatch.setenv("API_KEY", legacy_key)
+    from config import settings  # local import: same module auth.py uses
+    monkeypatch.setattr(settings, "API_KEY", legacy_key, raising=False)
+    req = _mk_request({"X-API-Key": legacy_key})
     principal = await auth.verify_api_key_header(req)
     assert principal == "default"
 
