@@ -126,3 +126,8 @@ Thumbs.db
 coverage.xml
 bandit-results.json
 .sonar-scan.log
+
+# Snyk CLI (vendored locally, not committed)
+snyk.exe
+snyk-results-*.json
+.snyk
