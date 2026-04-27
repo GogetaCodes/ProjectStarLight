@@ -79,6 +79,11 @@ py3nvml==0.2.7
 umap-learn==0.5.5
 scikit-image==0.22.0
 
+# Parquet I/O for the offline data pipeline (REM-016c extract / clean-gate
+# / training_pipeline). Streaming writes via pyarrow.parquet.ParquetWriter
+# are required to keep peak RSS bounded on multi-million-flow MAWI shards.
+pyarrow==15.0.2
+
 # ---------------------------------------------------------------------------
 # Transitive security pins — REM-SEC Stage 1 (Snyk High, 2026-04-26)
 # ---------------------------------------------------------------------------

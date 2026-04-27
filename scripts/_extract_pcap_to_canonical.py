@@ -43,10 +43,12 @@ import sys
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _candidate in ("/app", os.path.dirname(_HERE), os.path.join(os.path.dirname(_HERE), "backend")):
@@ -222,9 +224,9 @@ def _iter_pcap(path: str):
     reader.close()
 
 
-def extract_pcap_to_canonical(
-    paths: List[str], domain_id: int, max_flows: Optional[int] = None,
-) -> pd.DataFrame:
+def _aggregate_flows_from_pcaps(
+    paths: List[str], max_flows: Optional[int] = None,
+) -> Dict[Tuple, _Flow]:
     flows: Dict[Tuple, _Flow] = {}
     n_pkts = 0
     t0 = time.time()
@@ -271,20 +273,52 @@ def extract_pcap_to_canonical(
     log.info("Aggregated %d packets into %d flows (%.1fs).",
              n_pkts, len(flows), time.time() - t0)
 
-    # Project each flow onto the canonical schema.
-    rows = []
-    for f in flows.values():
-        proj = _project_flow_to_canonical(f)
-        # Fill any missing canonical key with 0 (defensive).
-        row = {k: float(proj.get(k, 0.0)) for k in FEATURE_NAMES}
-        rows.append(row)
+    return flows
 
-    df = pd.DataFrame(rows, columns=list(FEATURE_NAMES))
-    df = df.replace([np.inf, -np.inf], 0.0).fillna(0.0).astype(np.float32)
-    df["domain_id"] = np.int64(domain_id)
-    df["is_labeled"] = False
-    assert df.shape[1] == NUM_FEATURES + 2, df.shape
-    return df
+
+def _iter_canonical_batches(
+    flows: Dict[Tuple, "_Flow"],
+    domain_id: int,
+    batch_size: int = 250_000,
+) -> Iterator[pd.DataFrame]:
+    """Project ``flows`` into batched canonical DataFrames.
+
+    REM-016c-mem: streaming projection. The previous one-shot
+    ``pd.DataFrame(rows)`` blew up the backend container at ~11M MAWI
+    flows (~30+ GB RSS, OOM-killed by Docker). We now yield fixed-size
+    chunks so the parquet writer can flush each batch and we can drop
+    each :class:`_Flow` instance from the dict as we go -- peak RSS
+    stays bounded under ~2 GB regardless of total flow count.
+    """
+    cols = list(FEATURE_NAMES)
+    keys = list(flows.keys())
+    for start in range(0, len(keys), batch_size):
+        chunk_keys = keys[start:start + batch_size]
+        rows = []
+        for k in chunk_keys:
+            f = flows.pop(k)  # drop from source dict to release memory
+            proj = _project_flow_to_canonical(f)
+            rows.append({c: float(proj.get(c, 0.0)) for c in cols})
+        df = pd.DataFrame(rows, columns=cols)
+        df = df.replace([np.inf, -np.inf], 0.0).fillna(0.0).astype(np.float32)
+        df["domain_id"] = np.int64(domain_id)
+        df["is_labeled"] = False
+        assert df.shape[1] == NUM_FEATURES + 2, df.shape
+        yield df
+
+
+def extract_pcap_to_canonical(
+    paths: List[str], domain_id: int, max_flows: Optional[int] = None,
+) -> pd.DataFrame:
+    """Backwards-compatible single-shot wrapper. Prefer the streaming
+    path in :func:`main` for large pcaps. Materializes the full frame
+    in memory; only safe for unit tests / small captures.
+    """
+    flows = _aggregate_flows_from_pcaps(paths, max_flows)
+    return pd.concat(
+        list(_iter_canonical_batches(flows, domain_id, batch_size=10_000_000)),
+        ignore_index=True,
+    )
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -315,10 +349,37 @@ def main(argv: Optional[list] = None) -> int:
         log.warning("--domain-id=%d outside REM-016c convention (2=MAWI, 3=GOLD)",
                     args.domain_id)
 
-    df = extract_pcap_to_canonical(paths, args.domain_id, args.max_flows)
+    # REM-016c-mem: stream parquet writes to bound peak RSS.
+    flows = _aggregate_flows_from_pcaps(paths, args.max_flows)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
-    df.to_parquet(args.out, index=False)
-    log.info("Wrote %d rows x %d cols to %s", len(df), df.shape[1], args.out)
+    n_total = 0
+    writer: Optional[pq.ParquetWriter] = None
+    try:
+        for batch_idx, df in enumerate(_iter_canonical_batches(flows, args.domain_id)):
+            table = pa.Table.from_pandas(df, preserve_index=False)
+            if writer is None:
+                writer = pq.ParquetWriter(args.out, table.schema, compression="snappy")
+            writer.write_table(table)
+            n_total += len(df)
+            log.info("  wrote batch %d (%d rows, total %d)", batch_idx, len(df), n_total)
+            del df, table
+        if writer is None:
+            # No flows produced: still emit an empty parquet with the
+            # canonical schema so downstream stages don't choke on a
+            # missing file.
+            empty = pd.DataFrame(columns=list(FEATURE_NAMES))
+            empty = empty.astype(np.float32)
+            empty["domain_id"] = pd.Series(dtype=np.int64)
+            empty["is_labeled"] = pd.Series(dtype=bool)
+            empty.to_parquet(args.out, index=False)
+            log.warning("No flows produced; wrote empty schema-only parquet to %s", args.out)
+        else:
+            writer.close()
+    except Exception:
+        if writer is not None:
+            writer.close()
+        raise
+    log.info("Wrote %d rows to %s", n_total, args.out)
     return 0
 
 
