@@ -419,4 +419,4 @@ docker-compose exec backend cat logs/audit.log > audit-$(date +%Y%m%d).jsonl
 
 **Last updated:** April 26, 2026 (CUDA 12.6 / torch 2.5 base image; REM-016c pipeline live).
 **Status:** Phase 4 complete — 5-engine ML ensemble, signature engine, DANN threat classifier, Ed25519 audit chain, per-principal API keys, and LLM narrative layer all operational.
-**See also:** [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md) for per-finding status; [docs/INDEX.md](docs/INDEX.md) for the topical doc index.
+**See also:** [REMEDIATION_LEDGER.md](docs/audit/REMEDIATION_LEDGER.md) for per-finding status; [docs/INDEX.md](docs/INDEX.md) for the topical doc index.

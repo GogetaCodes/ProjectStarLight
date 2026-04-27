@@ -804,7 +804,7 @@ async def list_flows(
                         # which always raised ``TypeError`` and was swallowed
                         # at DEBUG. Net effect: ``response_action`` was
                         # silently ``None`` on every flow row. Audit fix —
-                        # see REMEDIATION_LEDGER.md REM-002a.
+                        # see docs/audit/REMEDIATION_LEDGER.md REM-002a.
                         decision = re_engine.decide(
                             flow_key_for_decision,
                             classification=classification_val,

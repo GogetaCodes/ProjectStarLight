@@ -10,7 +10,7 @@ trained against a representative cross-section of real-world traffic.
 
 This document is the **single entry point** for everything REM-016c
 delivered. Source-of-truth for status / decisions remains
-[REMEDIATION_LEDGER.md → REM-016c](../../REMEDIATION_LEDGER.md).
+[REMEDIATION_LEDGER.md → REM-016c](../audit/REMEDIATION_LEDGER.md).
 
 ---
 

@@ -14,7 +14,7 @@ side-by-side throughout:
   begin with **➤ In plain language.**
 
 The accompanying engineering notes, hyper-parameter sweep, and acceptance
-verdict for REM-016b live in [`REMEDIATION_LEDGER.md`](../../REMEDIATION_LEDGER.md).
+verdict for REM-016b live in [`REMEDIATION_LEDGER.md`](../audit/REMEDIATION_LEDGER.md).
 
 ---
 

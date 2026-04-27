@@ -4,7 +4,7 @@ tests/sbir/pass_fail.py
 SBIR Phase II acceptance thresholds for the Gemma 4 migration.
 
 These thresholds are derived from the Phase II technical milestones
-(ledgered in ``SBIR_PHASE2_REMEDIATION_REPORT.md``) and MUST be treated
+(ledgered in ``docs/audit/SBIR_PHASE2_REMEDIATION_REPORT.md``) and MUST be treated
 as immutable once a report is submitted to the Program Manager.
 Changing a threshold requires a Change Request through the PM.
 """

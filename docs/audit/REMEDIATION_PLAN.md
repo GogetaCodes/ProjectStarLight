@@ -1,7 +1,7 @@
 # AEGIS Remediation Plan — 2026-04-25
 
 **Scope:** Comprehensive technical audit of the AEGIS AI Firewall codebase against
-the production-readiness criteria in `AI_FIREWALL_MASTER_PROMPT.md`.
+the production-readiness criteria in `docs/AI_FIREWALL_MASTER_PROMPT.md`.
 
 **Method:** Direct read of `backend/`, `frontend/`, `tests/`, `docker-compose.yml`,
 `coverage.xml`. No claim below is made without a file:line citation.

@@ -6,7 +6,7 @@
 
 > **Documentation:** see [docs/INDEX.md](docs/INDEX.md) for a topical
 > index of every doc in this repo. The single source of truth for
-> remediation status is [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md);
+> remediation status is [REMEDIATION_LEDGER.md](docs/audit/REMEDIATION_LEDGER.md);
 > the REM-016c (measurement-invariance) hub is
 > [docs/sbir/REM016C_INDEX.md](docs/sbir/REM016C_INDEX.md).
 
@@ -193,7 +193,7 @@ Any accuracy metric for those classes without additional data is meaningless.
 ### Code Remediation Log (BF1–BF8)
 
 Eight atomic commits closed 27 findings (5 Critical, 13 High, 10 Medium, 2 Low deferred).
-See [FINDINGS_LEDGER.md](FINDINGS_LEDGER.md) for per-finding closure and Sonar gate results.
+See [FINDINGS_LEDGER.md](docs/audit/FINDINGS_LEDGER.md) for per-finding closure and Sonar gate results.
 
 | BF | Scope | Commit |
 |----|-------|--------|
@@ -412,7 +412,7 @@ Phase II is not complete. The following gates must pass before any TRL 6 claim i
 | Deliverable | Acceptance Criterion | Blocker? |
 |-------------|---------------------|----------|
 | Trained ML model artifacts (combined CIC+UNSW, 2026-04-25, REM-001d) | All 5 engines load; val acc 0.9653 / val macro-F1 0.7184 / UNSW cross-dataset macro-F1 0.4845 (8/10 classes meet support threshold; `EXFILTRATION` + `INSIDER_THREAT` zero-sample, auto-routed to UNKNOWN) | **Achieved (with caveats)** |
-| Cross-dataset generalisation — REM-016 retrain on canonical 42-feature schema with QuantileTransformer alignment | val acc 0.95+, **UNSW held-out acc 0.199** (XGBoost baseline) → REM-016b DANN re-train delivers **UNSW held-out acc 0.594** (**2.98× improvement**, training time 5388 s on 2080 Super). See [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md) REM-016 / REM-016b. | **Achieved** |
+| Cross-dataset generalisation — REM-016 retrain on canonical 42-feature schema with QuantileTransformer alignment | val acc 0.95+, **UNSW held-out acc 0.199** (XGBoost baseline) → REM-016b DANN re-train delivers **UNSW held-out acc 0.594** (**2.98× improvement**, training time 5388 s on 2080 Super). See [REMEDIATION_LEDGER.md](docs/audit/REMEDIATION_LEDGER.md) REM-016 / REM-016b. | **Achieved** |
 | Domain-adversarial invariance gate (REM-013 RF probe trunk-AUC < 0.65 on the DANN trunk representation) | trunk-AUC = 0.9998 after three escalating iterations (v1/v2/v3). Diagnosed structurally as CICFlowMeter-vs-Argus measurement fingerprint baked into the input CSVs — see §6.2 of [docs/ml/rem016b_dann_mathematical_foundation.md](docs/ml/rem016b_dann_mathematical_foundation.md). Phase III remediation under REM-016c (shared-instrumentation re-extraction via `metadata_extractor.py`). | **Deferred to REM-016c** |
 | Training data for EXFILTRATION + INSIDER_THREAT (last 2 zero-sample classes) | Synthetic / red-team capture; ≥500 labelled flows per class — filed as REM-001e | **Yes** |
 | Test line coverage | ≥60% on `backend/` | Yes |
@@ -496,14 +496,15 @@ AI Firewall/
 │   └── sbir/             # LLM evaluation suite + pass/fail thresholds
 ├── scripts/              # init-secrets.sh/ps1, pull_model.py
 ├── docs/
+│   ├── INDEX.md          # Topical index of all docs
 │   ├── FIPS_SCOPE.md     # Cryptographic algorithm scope and Phase II plan
+│   ├── audit/            # Remediation + finding ledgers, certifications
+│   ├── phases/           # Phase 2/3/4 implementation + sign-off docs
 │   ├── ml/               # ML architecture notes
 │   ├── sbir/             # SBIR technical volume artifacts
 │   └── ssdlc/            # DoD SSDLC compliance evidence
 ├── MachineLearningCVE/   # CICIDS2017 CSVs (8 files, ~400 MB)
-├── TrainingData/         # Empty — populated after training run
-├── FINDINGS_LEDGER.md    # Per-BF finding closure log with Sonar gate results
-└── PERFORMANCE_IMPACT_LEDGER.md  # Per-control latency impact (theoretical, pre-training)
+└── TrainingData/         # Empty — populated after training run
 ```
 
 ---

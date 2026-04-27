@@ -97,6 +97,13 @@ valuation_gold/
 mawi/
 mawi_2026/
 
+# Generated reports / one-shot artifacts at repo root
+COMMIT_MESSAGE.txt
+sbir_fallback_report.json
+bandit-results.json
+coverage.xml
+.sonar-scan*.log
+
 # Database backups
 *.sql
 *.dump

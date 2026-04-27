@@ -25,7 +25,13 @@ ARG VITE_API_BASE
 RUN printf '{"api_base":"%s"}\n' "$VITE_API_BASE" > /app/dist/config.json
 
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+# Stage 2 base — nginxinc/nginx-unprivileged:1.30.0-alpine, pinned by digest
+# for SSDLC reproducibility. Bumped from 1.27-alpine to clear Snyk-flagged
+# Alpine 3.21 OpenSSL (CVE-2026-31789, CVE-2026-28390) and libxml2
+# (SNYK-ALPINE321-LIBXML2-13509047 / -13509051) advisories. Refresh the
+# digest with `docker manifest inspect nginxinc/nginx-unprivileged:1.30.0-alpine`
+# whenever the floating tag is rebuilt upstream.
+FROM nginxinc/nginx-unprivileged:1.30.0-alpine@sha256:5aec6e6f83950cb816ac54c11749b1c8a3088e8b8b275ec0120218ad6c825006
 
 COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html

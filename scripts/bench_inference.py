@@ -2,7 +2,7 @@
 Inference latency benchmark for /api/v1/ml/score-flow.
 
 Closes the "ML inference latency … must be produced after the training
-run" gap called out in PERFORMANCE_IMPACT_LEDGER.md.
+run" gap called out in docs/audit/PERFORMANCE_IMPACT_LEDGER.md.
 
 Usage:
     python scripts/bench_inference.py --base http://127.0.0.1:8000 \

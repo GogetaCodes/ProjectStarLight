@@ -176,7 +176,7 @@ function Invoke-Phase-Validate {
     Write-Host "Operator command (pending REM-016a -- UNSW held-out evaluator):"
     Write-Host "  docker compose run --rm -v G:/aegis-data:/data -v `"${UnswMount}:/unsw-data:ro`" backend python /app/scripts/_validate_unsw.py --models-dir /data/models --unsw-dir `"/unsw-data/Training and Testing Sets`""
     Write-Host ""
-    Write-Host "Both gates green -> close REM-016 in REMEDIATION_LEDGER.md and bump session marker." -ForegroundColor Green
+    Write-Host "Both gates green -> close REM-016 in docs/audit/REMEDIATION_LEDGER.md and bump session marker." -ForegroundColor Green
 }
 
 switch ($Phase) {

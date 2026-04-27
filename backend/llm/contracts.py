@@ -18,7 +18,7 @@ This module is the **sole** source of:
 
 BF7 closes Phase II gate items 11 (schema-valid JSON), 12 (manifest
 signature verification — see :mod:`backend.llm.manifest`), and 23
-(residual risk ledger — see ``FINDINGS_LEDGER.md``).
+(residual risk ledger — see ``docs/audit/FINDINGS_LEDGER.md``).
 """
 from __future__ import annotations
 

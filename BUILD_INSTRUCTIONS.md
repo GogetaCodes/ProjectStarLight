@@ -6,7 +6,7 @@
 ## Phase 2 Hardening Addendum (BF1 → BF8)
 
 This guide was authored during Phase 1. Phase 2 remediation (BF1 → BF8, see
-[FINDINGS_LEDGER.md](FINDINGS_LEDGER.md)) has changed several build-time and
+[FINDINGS_LEDGER.md](docs/audit/FINDINGS_LEDGER.md)) has changed several build-time and
 runtime details, and the subsequent SBIR Phase II code-remediation loop (27 / 27
 findings dispositioned) layered on additional security controls. **Read this section
 before the rest of the document.** Anywhere the legacy guide conflicts with the
@@ -794,7 +794,7 @@ wsl --install --distribution Ubuntu-22.04
 
 Phase 1 \u2192 Phase 4 are complete and the SBIR Phase II code-remediation loop has
 closed all 5 Critical / 13 High / 10 Medium findings (see
-[FINAL_CERTIFICATION.md](FINAL_CERTIFICATION.md)). Remaining work:
+[FINAL_CERTIFICATION.md](docs/audit/FINAL_CERTIFICATION.md)). Remaining work:
 
 1. **Phase 4 extension** \u2014 mTLS + OAuth 2.0 client-cert pinning on the API boundary.
-2. **Phase 5 dashboard polish** \u2014 live flow graph, SHAP waterfall panel, signature-rule\n   editor (tracked in [PHASE_3_EXPLAINABILITY.md](PHASE_3_EXPLAINABILITY.md)).\n3. **Phase 6 STIG hardening** \u2014 DISA STIG baseline, DAST / fuzzing sweep, FIPS 140-3\n   validated crypto modules, SCAP scan integration.\n4. **Operational telemetry** \u2014 OpenTelemetry traces \u2192 SIEM, drift-monitor alerting\n   on the Z-score ensemble score channel.\n\nReference docs:\n- [PHASE_2_ML_GUIDE.md](PHASE_2_ML_GUIDE.md) \u2014 ML model specs + training procedures\n- [PHASE_3_EXPLAINABILITY.md](PHASE_3_EXPLAINABILITY.md) \u2014 SHAP + attention pipeline\n- [PHASE_4_SIGNATURES.md](PHASE_4_SIGNATURES.md) \u2014 Snort / YARA rule ingestion\n- [DEPLOYMENT.md](DEPLOYMENT.md) \u2014 production compose overlays and secrets handling\n- [PERFORMANCE_IMPACT_LEDGER.md](PERFORMANCE_IMPACT_LEDGER.md) \u2014 per-fix latency deltas
+2. **Phase 5 dashboard polish** \u2014 live flow graph, SHAP waterfall panel, signature-rule\n   editor (tracked in [PHASE_3_EXPLAINABILITY.md](docs/phases/PHASE_3_EXPLAINABILITY.md)).\n3. **Phase 6 STIG hardening** \u2014 DISA STIG baseline, DAST / fuzzing sweep, FIPS 140-3\n   validated crypto modules, SCAP scan integration.\n4. **Operational telemetry** \u2014 OpenTelemetry traces \u2192 SIEM, drift-monitor alerting\n   on the Z-score ensemble score channel.\n\nReference docs:\n- [PHASE_2_ML_GUIDE.md](docs/phases/PHASE_2_ML_GUIDE.md) \u2014 ML model specs + training procedures\n- [PHASE_3_EXPLAINABILITY.md](docs/phases/PHASE_3_EXPLAINABILITY.md) \u2014 SHAP + attention pipeline\n- [PHASE_4_SIGNATURES.md](docs/phases/PHASE_4_SIGNATURES.md) \u2014 Snort / YARA rule ingestion\n- [DEPLOYMENT.md](DEPLOYMENT.md) \u2014 production compose overlays and secrets handling\n- [PERFORMANCE_IMPACT_LEDGER.md](docs/audit/PERFORMANCE_IMPACT_LEDGER.md) \u2014 per-fix latency deltas
