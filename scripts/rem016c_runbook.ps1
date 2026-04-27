@@ -71,7 +71,7 @@ param(
     [string]$ModelsRoot = 'G:/aegis-data/models',
     [string]$UnswMount = 'G:/OneDrive_1_4-23-2026/CSV Files',
     [string]$TrainingDataDir = 'G:/AI Firewall/TrainingData',
-    [string]$MawiPcapDir = 'G:/AI Firewall/TrainingData/mawi_2026',
+    [string]$MawiPcapDir = 'G:/AI Firewall/TrainingData/mawi',
     [string]$GoldPcapDir = 'G:/aegis-data/valuation_gold_set',
 
     # Capture-gold knobs.
@@ -157,10 +157,11 @@ function Invoke-Phase-ExtractPcaps {
             Write-Host "MAWI: $MawiPcapDir -> $MawiParquet"
             docker compose run --rm --no-deps `
                 -v "${repoRoot}:/repo:ro" `
+                -v "${MawiPcapDir}:/mawi:ro" `
                 -v "${TrainingDataDir}:/training" `
                 backend `
                 python /repo/scripts/_extract_pcap_to_canonical.py `
-                --pcap-dir /training/mawi_2026 `
+                --pcap-dir /mawi `
                 --out /training/_canonical/mawi_2026.parquet `
                 --domain-id 2 2>&1
             if ($LASTEXITCODE -ne 0) { throw "MAWI extraction failed (rc=$LASTEXITCODE)" }
