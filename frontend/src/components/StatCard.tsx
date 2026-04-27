@@ -6,7 +6,7 @@ interface StatCardProps {
   subtitle?: string;
   icon: React.ReactNode;
   trend?: 'up' | 'down' | 'neutral';
-  color?: 'cyan' | 'emerald' | 'amber' | 'red' | 'purple';
+  color?: 'cyan' | 'emerald' | 'amber' | 'red' | 'rose' | 'purple';
 }
 
 const colorMap = {
@@ -14,6 +14,7 @@ const colorMap = {
   emerald: 'from-emerald-500/20 to-emerald-500/5 border-emerald-500/30',
   amber: 'from-amber-500/20 to-amber-500/5 border-amber-500/30',
   red: 'from-red-500/20 to-red-500/5 border-red-500/30',
+  rose: 'from-rose-500/20 to-rose-500/5 border-rose-500/30',
   purple: 'from-purple-500/20 to-purple-500/5 border-purple-500/30',
 };
 
@@ -22,6 +23,7 @@ const iconColorMap = {
   emerald: 'text-emerald-400',
   amber: 'text-amber-400',
   red: 'text-red-400',
+  rose: 'text-rose-400',
   purple: 'text-purple-400',
 };
 
