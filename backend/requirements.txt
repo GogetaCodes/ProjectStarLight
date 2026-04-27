@@ -78,3 +78,16 @@ py3nvml==0.2.7
 # Embeddings & Visualization
 umap-learn==0.5.5
 scikit-image==0.22.0
+
+# ---------------------------------------------------------------------------
+# Transitive security pins — REM-SEC Stage 1 (Snyk High, 2026-04-26)
+# ---------------------------------------------------------------------------
+# These packages are NOT imported directly anywhere in the codebase
+# (verified via grep on backend/, scripts/). They are pulled in by
+# matplotlib (fonttools) and by influxdb-client / requests / httpx
+# (urllib3). We pin them here to force pip to resolve a non-vulnerable
+# version regardless of what the parent libraries request.
+# Re-run `snyk test --all-projects` after any matplotlib / requests /
+# httpx / influxdb-client bump to confirm these floors still hold.
+fonttools>=4.62.0,<5.0.0   # SNYK-PYTHON-FONTTOOLS-15869939 (Arbitrary Code Execution via XML)
+urllib3>=2.6.3,<3.0.0      # SNYK-PYTHON-URLLIB3-14192442 / -14192443 / -14896210 (compression-bomb DoS)
