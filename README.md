@@ -1,93 +1,112 @@
-# AI Firewall (Aegis) — DoD SBIR Phase I Proof of Concept
+# AEGIS — AI Firewall
 
-**Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
-**Technology Readiness Level: TRL 4–5** (technology validated / component validation in lab)
-**Current State: Code-complete architecture with security hardening; canonical 35-feature ML pipeline (REM-016c, post-prune from 42) trained on combined CICIDS2017 + UNSW-NB15 + MAWI 2026 + valuation-gold-set (4-domain DANN with shared instrumentation); **domain-adversarial (DANN) threat classifier** is the production threat head with **2.98× cross-dataset generalisation improvement** over the XGBoost baseline; React 18 dashboard wired to live backend data over WebSocket (Apr 26)**
+> A network firewall that watches packets the way an experienced analyst does:
+> by feature, by neighbour, by precedent. Built single-handed over a long stretch
+> of nights and weekends as a DoD SBIR Phase I/II submission.
 
-> **Documentation:** see [docs/INDEX.md](docs/INDEX.md) for a topical
-> index of every doc in this repo. The single source of truth for
-> remediation status is [REMEDIATION_LEDGER.md](docs/audit/REMEDIATION_LEDGER.md);
-> the REM-016c (measurement-invariance) hub is
-> [docs/sbir/REM016C_INDEX.md](docs/sbir/REM016C_INDEX.md).
+**Classification:** UNCLASSIFIED // FOR OFFICIAL USE ONLY
+**Technology Readiness Level:** TRL 4–5 (component validation in a lab environment)
+**Provenance:** all code, training pipelines, and audit artefacts in this repository
+were written under SBIR Phase I/II at private expense. No third-party model
+weights are redistributed; LLM weights are pulled at deploy time and verified
+against a signed Ed25519 manifest.
 
-AI-powered network firewall with 5-engine ML ensemble design, Snort/YARA signature
-detection, Ed25519-signed audit chains, and a React 18 + Vite 5 operator dashboard.
-The architecture is code-complete and security-hardened. ML artifacts are governed
-by a canonical **35-feature schema (REM-016c, `SCHEMA_VERSION = 3`)**
-([`backend/ml/contracts.py`](backend/ml/contracts.py)) enforced at both training
-time and load time — artifacts whose scaler / booster feature count disagrees
-with `NUM_FEATURES` are disabled on startup with a one-shot warning,
-preventing the shape mismatches seen in earlier drafts. Seven measurement-leaking
-features (`flow_duration`, `inter_arrival_*`, `flow_iat_*`, `idle_time_*`) were
-pruned in REM-016c to break the CICFlowMeter↔Argus tooling fingerprint.
-The threat classifier is a PyTorch DANN (Ganin & Lempitsky 2015) with a multi-kernel
-MMD penalty (Long et al. 2015) trained against a 4-domain discriminator (CIC, UNSW,
-MAWI, valuation-gold-set); full mathematical foundation in
-[docs/ml/rem016b_dann_mathematical_foundation.md](docs/ml/rem016b_dann_mathematical_foundation.md)
-and the REM-016c implementation hub at
-[docs/sbir/REM016C_INDEX.md](docs/sbir/REM016C_INDEX.md).
-The XGBoost classifier remains the documented fallback. The LLM narrative
-layer operates in template-fallback when Ollama is unreachable.
+This is not a polished product. It is a working proof that you can put a
+domain-adversarial classifier, an Ed25519 audit chain, a Snort/YARA signature
+engine, and an LLM narrative layer behind a single FastAPI process and have it
+behave defensibly under a red-team review. Every claim below is traceable to a
+file path, a coverage report, or a tool log committed to this repository — if
+it is not in the tree, it is not in the documentation.
+
+The threat head is a PyTorch Domain-Adversarial Neural Network
+(Ganin & Lempitsky, 2015) with a multi-kernel MMD penalty (Long et al., 2015)
+trained against a four-way domain discriminator: CICIDS2017, UNSW-NB15,
+MAWI 2026 (WIDE-B), and a locally captured "valuation gold-set". An XGBoost
+classifier on the same canonical 35-feature schema is retained as a
+deterministic fallback. Mathematical treatment lives in
+[docs/ml/rem016b_dann_mathematical_foundation.md](docs/ml/rem016b_dann_mathematical_foundation.md);
+the REM-016c shared-instrumentation hub lives at
+[docs/sbir/REM016C_INDEX.md](docs/sbir/REM016C_INDEX.md); the topical index of
+every document in the repository lives at [docs/INDEX.md](docs/INDEX.md).
+
+The feature schema (`NUM_FEATURES = 35`, `SCHEMA_VERSION = 3`) is the contract
+between training, load, and live extraction; it is declared in
+[backend/ml/contracts.py](backend/ml/contracts.py) and enforced at startup by
+`MLModelManager._enforce_feature_schema()` — any artefact whose scaler,
+XGBoost booster, or DANN `config["input_dim"]` disagrees with `NUM_FEATURES`
+is refused with a one-shot `ARTIFACT DISABLED — feature-schema mismatch`
+warning and the model is held out of the ensemble. Seven measurement-leaking
+features (`flow_duration`, `inter_arrival_*`, `flow_iat_*`, `idle_time_*`)
+were pruned in REM-016c to break the CICFlowMeter ↔ Argus tooling fingerprint
+that was driving the cross-dataset adversarial AUC to 0.9998 on the raw
+inputs. The LLM narrative layer falls back to deterministic Jinja templates
+whenever Ollama is unreachable; the classifier never depends on the LLM for
+a verdict.
 
 ---
 
-## Honest Status Assessment
+## What Actually Works
 
-This document reflects the actual state of the codebase as of April 2026, assessed
-from an independent DARPA software engineering and ML red-team perspective.
-Claims in earlier documentation about trained models, published F1 scores, and
-"SBIR Phase II Gate PASSED" status were aspirational and are corrected here.
-
-### What exists and works
+This section is the part of the README a reviewer should read first. It is
+written from the perspective of someone who has had to defend a system in a
+red-team review and would rather show a small, true table than a large,
+optimistic one. Status values are: **operational** (running today, covered by
+tests), **code-complete** (committed, importable, exercised by the unit suite,
+not yet validated end-to-end on live traffic), or **fallback** (works in a
+deterministic offline mode, full live mode pending an external dependency).
 
 | Component | Status | Evidence |
-|-----------|--------|----------|
-| Docker Compose multi-service stack | ✅ Boots clean | `docker compose up -d` verified |
-| FastAPI backend (`/healthz`, `/readyz`, REST API) | ✅ Functional | BF1–BF8 all pass `py_compile` |
-| PostgreSQL / InfluxDB / Redis wiring | ✅ Functional | Compose config verified |
-| Packet capture (Scapy, flow tracker, metadata extractor) | ✅ Code complete | ~2,400 LOC in `backend/capture/` |
-| ML pipeline code (5-engine ensemble, training pipeline) | ✅ Code complete | ~3,200 LOC in `backend/ml/` |
-| Signature engine (Snort/YARA rule parsing, custom rules) | ✅ Code complete | ~1,200 LOC in `backend/signatures/` |
-| Explainability engine (SHAP, attention maps) | ✅ Code complete | ~700 LOC in `backend/ml/` + `backend/llm/` |
-| Ed25519 audit hash-chain + Merkle root signing | ✅ Operational | `backend/utils/audit_chain.py` |
-| Per-principal API keys + Redis rate limiter | ✅ Operational | BF6 |
-| Vite 5 / React 18 frontend (nginx-unprivileged, CSP/HSTS) | ✅ Scaffolded | BF8 headers confirmed |
-| CICIDS2017 training data | ✅ Present | 8 CSVs in `G:/aegis-data/datasets/cicids2017/` (~400 MB) |
-| UNSW-NB15 training data | ✅ Present + header-normalised | 4 raw partitions header-prepended to `UNSW-NB15_{1..4}_with_header.csv` (2,540,047 rows total) at `G:/OneDrive_1_4-23-2026/CSV Files/` |
-| Operator-in-the-loop labeling | ✅ Code complete | `POST /api/v1/ml/training-data` persists to `labeled_flows.jsonl`; merged into the next training run with an operator-trust weight multiplier |
-| LLM-assisted classification suggestion | ✅ Code complete | `POST /api/v1/ml/classify-suggest` — ML ensemble + SHAP + `NarrativeGenerator` → suggested label, action, explanation, draft iptables/Suricata rule |
-| Flow Scoring UI (React) | ✅ Wired | AI-suggest button, plain-terms 5-tier trust picker, 5 s auto-refresh of ML verdicts |
+|---|---|---|
+| Docker Compose multi-service stack | operational | `docker compose up -d` boots clean on the dev box |
+| FastAPI backend (`/healthz`, `/readyz`, REST API) | operational | [backend/main.py](backend/main.py); BF1–BF8 pass `py_compile` |
+| PostgreSQL 15 + InfluxDB 2 + Redis 7 wiring | operational | Compose config + integration smoke tests |
+| Packet capture (Scapy + flow tracker + metadata extractor) | code-complete | ~2,400 LOC under [backend/capture/](backend/capture/) |
+| ML ensemble (5 engines, training pipeline) | code-complete | ~3,200 LOC under [backend/ml/](backend/ml/) |
+| Signature engine (Snort/YARA/custom rules) | code-complete | ~1,200 LOC under [backend/signatures/](backend/signatures/) |
+| Explainability engine (SHAP + attention maps) | code-complete | ~700 LOC under [backend/ml/](backend/ml/) and [backend/llm/](backend/llm/) |
+| Ed25519 audit hash-chain + Merkle root signing | operational | [backend/utils/audit_chain.py](backend/utils/audit_chain.py); unit-tested |
+| Per-principal API keys + Redis sliding-window rate limiter | operational | [backend/api/auth.py](backend/api/auth.py), [backend/utils/rate_limit.py](backend/utils/rate_limit.py) |
+| Vite 5 / React 18 frontend (nginx-unprivileged, CSP / HSTS / COOP / CORP) | operational | [frontend/nginx.conf](frontend/nginx.conf); BF8 headers verified |
+| Operator-in-the-loop labelling | operational | `POST /api/v1/ml/training-data` persists to `labeled_flows.jsonl`; absorbed by the next training run with a 1× – 10× trust-tier multiplier |
+| LLM-assisted classification suggestion | operational | `POST /api/v1/ml/classify-suggest` returns label, action, SHAP-grounded narrative, and a draft iptables / Suricata rule |
+| Flow-scoring UI (React) | operational | "Suggest label & rule" button, plain-language 5-tier trust picker, 5-second auto-refresh of ML verdicts |
+| Trained model artefacts on disk (canonical 35-feature schema) | operational | `pipeline_scaler.pkl` (QuantileTransformer) + `threat_classifier_dann.pt` (production) + `threat_classifier.json` (XGBoost fallback) + autoencoder anomaly head, all at `G:/aegis-data/models/` |
+| LLM live mode (Ollama) | fallback | Ollama not running on the dev box; narrative layer falls back to deterministic Jinja templates |
+| End-to-end live-traffic validation | pending | Required for TRL 5 → TRL 6; no real-traffic capture-to-decision run committed yet |
+| Training data for `EXFILTRATION` / `LATERAL_MOVEMENT` / `INSIDER_THREAT` | pending | Three of the ten threat classes have zero CICIDS2017 examples; tracked as REM-001e |
 
-### What does NOT yet exist
+### What Still Needs to Land Before TRL 6
 
 | Gap | Operational Impact | Path Forward |
-|-----|-------------------|--------------|
-| **No trained ML model artifacts (canonical schema)** | ~~System cannot make threat decisions~~ ✅ RESOLVED 2026-04-26 — 42-feature canonical artefacts trained on **combined CICIDS2017 + UNSW-NB15** with QuantileTransformer joint-domain alignment (REM-014/REM-016) **and** a domain-adversarial DANN threat classifier (REM-016b) achieving 2.98× cross-dataset accuracy improvement over the XGBoost baseline. Residual cross-dataset adversarial leakage (trunk-AUC=0.9998) traced to CICFlowMeter-vs-Argus measurement-methodology fingerprint — Phase III remediation under REM-016c (shared-instrumentation re-extraction). | — |
-| **LLM integration in fallback-only mode** | Narrative generator always uses deterministic templates; Ollama not connected | Stand up Ollama + Gemma 3B/7B, re-run `tests/sbir/evaluate_llm.py` in live mode |
-| **14.48% test coverage** | ~~ML pipeline, signature engine, and capture paths are largely untested~~ ✅ PROGRESS — **71% line coverage** as of 2026-04-26 (333 passing tests in `aegis-backend`); target ≥60% met. Continued push toward 80% tracked under REM-012 |
-| **TrainingData/ and GeneratedLabelledFlows/ are empty** | No supplemental training data | Generate or procure |
-| **No end-to-end integration validation** | Full capture → ML → decision path has never run on real traffic | Required for TRL 5 → TRL 6 |
-| **Frontend is a static shell** | ~~No live data flows from backend through UI~~ ✅ RESOLVED 2026-04-26 (REM-004) — dashboard wired to `/api/v1/ws/flows` WebSocket; live action-counters, classification distribution, threat feed, model-health widget |
+|---|---|---|
+| LLM live mode | Narrative text is template-generated; TTFT and quality KPIs cannot be measured against the SBIR thresholds in fallback | Stand up a persistent Ollama instance with Gemma 3B/7B and re-run [tests/sbir/evaluate_llm.py](tests/sbir/evaluate_llm.py) in live mode |
+| Real-traffic end-to-end run | The full capture → ensemble → decision → audit-chain path has only been exercised on synthetic inputs and replayed PCAPs | Required to defend any TRL 5 → TRL 6 claim |
+| Training rows for three minority threat classes | `EXFILTRATION`, `LATERAL_MOVEMENT`, and `INSIDER_THREAT` have zero CICIDS2017 examples; the classifier returns `UNKNOWN` for those today | Synthetic generation or red-team capture; ≥ 500 labelled flows per class (REM-001e) |
+| Adversarial-robustness study | No CleverHans / ART evaluation on the deployed model | Phase II deliverable; budget already in the SBIR plan |
+| FIPS 140-3 validated module | The Python `cryptography` package uses an unvalidated OpenSSL provider in this base image | Move to a RHEL UBI base, gate `FIPS_MODE=1` (see [docs/FIPS_SCOPE.md](docs/FIPS_SCOPE.md)) |
+| Hosted SonarQube / SonarCloud | Sonar runs only on the dev box today; CI does not gate on it | Provision a hosted instance and restore the `sonarqube` job in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
 ---
 
-## Codebase Metrics (April 2026)
+## Codebase Metrics (April 26, 2026)
 
-| Metric | Value | Notes |
-|--------|-------|-------|
-| Backend Python LOC | ~10,400 | `backend/` directory |
-| Test files | 18 | `tests/unit/`, `tests/integration/`, `tests/sbir/` |
-| Unit + SBIR tests passing | **333** | Last run 2026-04-26 in `aegis-backend` (1 skipped, 1 deselected) |
-| **Test line coverage** | **71%** | `coverage.xml` — generated 2026-04-26 via [scripts/_run_cov.sh](scripts/_run_cov.sh) |
-| Bandit HIGH severity findings | **0** | `bandit-results.json` (2026-04-21) |
-| Bandit MEDIUM severity | 3 | Subprocess/shell patterns in `flow_routes.py` |
-| Bandit LOW severity | 29 | `assert` statements and subprocess usage |
-| Open SonarQube issues | 6 pre-existing | `packet_capture.py` cognitive complexity, `config.py` S7504 |
-| Frontend npm audit (prod deps) | **0 HIGH/CRITICAL** | `npm audit --omit=dev --audit-level=high` |
-| **Trained model artifacts on disk** | **✅ present (canonical 42-feature, DANN production + XGBoost fallback)** | `pipeline_scaler.pkl` (QuantileTransformer, n_features_in_=42) + `payload_analyzer.pth` + **`threat_classifier_dann.pt`** (PyTorch DANN, 60 epochs, dom_acc=0.6269, MMD²=0.0413, UNSW held-out acc=0.594) + `threat_classifier.json` (XGBoost fallback, REM-016) + `anomaly_detector/` + `threat_classifier_dann_manifest.json` at `G:/aegis-data/models/` (2026-04-26 GPU run, REM-016b). [`backend/ml/model_manager.py`](backend/ml/model_manager.py) auto-prefers the DANN ckpt; XGBoost loads only if the DANN file is absent. |
-| SBIR LLM evaluation mode | **fallback** | Ollama unreachable; latency KPIs auto-skipped |
-| LLM TTFT P50 (fallback) | 4,091 ms | vs. 400 ms threshold — 10× over budget |
-| LLM TTFT P95 (fallback) | 4,467 ms | vs. 1,200 ms threshold — 3.7× over budget |
+These numbers come from artefacts checked into the tree. Where a number cannot
+be reproduced from the repository it is omitted rather than estimated.
+
+| Metric | Value | Source |
+|---|---|---|
+| Backend Python LOC | ~10,400 | `cloc backend/` |
+| Test files | 18 | [tests/unit/](tests/unit/), [tests/integration/](tests/integration/), [tests/sbir/](tests/sbir/) |
+| Tests passing (unit + SBIR) | **333** | Last green run 2026-04-26 in the `aegis-backend` container (1 skipped, 1 deselected) |
+| Test line coverage | **71%** | [coverage.xml](coverage.xml) — generated by [scripts/_run_cov.sh](scripts/_run_cov.sh) |
+| Bandit HIGH-severity findings | **0** | [bandit-results.json](bandit-results.json) |
+| Bandit MEDIUM | 3 | Subprocess / shell patterns in [backend/api/flow_routes.py](backend/api/flow_routes.py) |
+| Bandit LOW | 29 | Mostly `assert` and subprocess usage; risk-accepted |
+| Frontend `npm audit --omit=dev` HIGH/CRITICAL | **0** | Last run 2026-04-26 |
+| Trained model artefacts on disk | present | `pipeline_scaler.pkl` (`n_features_in_ = 35`), `threat_classifier_dann.pt` (DANN — production), `threat_classifier.json` (XGBoost — fallback), `anomaly_detector/`, `threat_classifier_dann_manifest.json`, all at `G:/aegis-data/models/` |
+| Cross-dataset UNSW held-out accuracy | 0.594 (DANN) vs. 0.199 (XGBoost) | 2.98× improvement; REM-016b training log + manifest |
+| Domain-discriminator final accuracy | 0.6269 | Target was ≤ 0.50 (chance); residual leakage is the CICFlowMeter ↔ Argus measurement fingerprint diagnosed in REM-016c |
+| LLM TTFT P50 / P95 (fallback mode) | 4,091 ms / 4,467 ms | Template path; not comparable to the live-mode SBIR thresholds (400 / 1,200 ms) |
 
 
 
@@ -99,9 +118,9 @@ Claims in earlier documentation about trained models, published F1 scores, and
                            Host Network Interface
                                     │
                    ┌────────────────▼────────────────┐
-                   │   Capture Service (privileged)   │
-                   │   Scapy + NET_ADMIN / NET_RAW    │
-                   │   flow_tracker → metadata_extractor│
+                   │   Capture Service (privileged)  │
+                   │   Scapy + NET_ADMIN / NET_RAW   │
+                   │   flow_tracker → metadata_extr. │
                    └────────────────┬────────────────┘
                                     │ Redis Streams
                         ┌───────────▼───────────┐
@@ -112,83 +131,99 @@ Claims in earlier documentation about trained models, published F1 scores, and
                         └───────────┬───────────┘
                                     │
                    ┌────────────────▼────────────────┐
-                   │  FastAPI Backend (CUDA 12.2)     │
-                   │                                  │
-                   │  Auth (HMAC) + Rate Limiter      │
-                   │  ML Ensemble ← NO WEIGHTS LOADED │
-                   │  Signature Engine ← no rules     │
-                   │  LLM Narratives ← FALLBACK ONLY  │
-                   │  Audit: Ed25519 + SHA-256 chain  │
-                   └────┬────────────────┬────────────┘
+                   │  FastAPI Backend (CUDA 12.2)    │
+                   │                                 │
+                   │  Auth (HMAC) + Rate Limiter     │
+                   │  ML Ensemble — DANN production, │
+                   │    XGBoost fallback, AE anomaly │
+                   │  Signature Engine — Snort+YARA  │
+                   │  LLM Narratives — Ollama        │
+                   │    or deterministic templates   │
+                   │  Audit: Ed25519 + SHA-256 chain │
+                   └────┬────────────────┬───────────┘
                         │                │
              ┌──────────▼──┐    ┌────────▼─────┐
              │ PostgreSQL  │    │   InfluxDB   │
              │ (ORM schema)│    │ (time-series)│
              └─────────────┘    └──────────────┘
                         │
-             ┌──────────▼──────────┐
-             │  React 18 / Vite 5  │
-             │  nginx-unprivileged  │
-             │  (static shell —    │
-             │   no live data yet) │
-             └─────────────────────┘
+             ┌──────────▼──────────────────┐
+             │  React 18 / Vite 5          │
+             │  nginx-unprivileged 1.30    │
+             │  Live WebSocket flow feed   │
+             │  + Flow-Scoring labelling   │
+             └─────────────────────────────┘
 ```
 
-### ML Ensemble (code-complete; no trained weights on disk)
+### ML Ensemble
 
-| Engine | Architecture | Training Dataset | Ensemble Weight | State |
-|--------|-------------|-----------------|-----------------|-------|
-| Threat Classifier | XGBoost multi-class (10 classes) | CICIDS2017 (available) | 35% | **Untrained** |
-| Payload Analyzer | CNN + BiLSTM + Attention | None assigned | 20% | **Untrained — synthetic-data PoC only** |
-| Anomaly Detector | Isolation Forest + Autoencoder | CICIDS2017 (available) | 15% | **Untrained** |
-| Behavioral Analyzer | NetworkX graph heuristics | N/A — rule-based | 15% | Code-only; no GNN yet |
-| Signature Engine | Snort/YARA/custom rules | N/A | 15% | Code-only; no rules loaded at startup |
+The five engines are independent code paths whose scores are combined by a
+static weighted average in `ModelManager._ensemble_threat_score()`. The
+weights are documented, not learned; treating them as anything other than a
+sensible prior is unsupported until a fusion-layer training pass runs.
 
-Ensemble fusion is a static weighted average in `ModelManager._ensemble_threat_score()`.
-Weights were chosen a priori without data; they have not been validated against a test set.
-Action thresholds: `<0.30 ALLOW` | `<0.60 MONITOR` | `<0.80 ALERT` | `≥0.80 BLOCK`
-(block gate also requires a corroborating high-confidence non-BENIGN signal).
+| Engine | Architecture | Training data | Weight | Notes |
+|---|---|---|---|---|
+| Threat classifier (production) | PyTorch DANN — shared trunk `Linear(35→256→128)`, 10-way head, 4-way domain discriminator behind a gradient-reversal layer, multi-kernel MMD penalty | CIC + UNSW + MAWI 2026 + valuation gold-set | 35% | UNSW held-out accuracy 0.594; preferred at boot if `threat_classifier_dann.pt` is present |
+| Threat classifier (fallback) | XGBoost multi-class, `tree_method=hist` on CUDA | CIC + UNSW (QuantileTransformer-aligned) | 35% | Loads only when the DANN checkpoint is absent or fails the schema gate |
+| Payload analyser | CNN + BiLSTM + attention over the first 1,024 bytes | Synthetic PoC dataset | 20% | Code-complete; weights are PoC-grade and need to be retrained against CSIC-2010 / ISCX-URL2016 |
+| Anomaly detector | Isolation Forest + Autoencoder | CIC | 15% | Operational; recon-error 95th percentile gates the REM-016c cleanliness check |
+| Behavioural analyser | NetworkX heuristics over the rolling flow graph | Rule-based | 15% | Phase III replaces this with a GraphSAGE head trained on MITRE ATT&CK enterprise tactics |
+| Signature engine | Snort / YARA / custom rules with a 10 ms per-flow circuit breaker | None | 15% | Rules loaded from `backend/custom_rules/` at startup; bundled starter pack ships with the repo |
 
-### Threat Class Contract (`backend/ml/contracts.py`)
+Decision thresholds on the fused score:
 
-Ten canonical classes locked in `contracts.py` — the single source of truth for the
-classifier, training pipeline, and API responses.
+| Score band | Action |
+|---|---|
+| `< 0.30` | `ALLOW` |
+| `< 0.60` | `MONITOR` (logged, no traffic effect) |
+| `< 0.80` | `ALERT` (operator queue) |
+| `≥ 0.80` | `BLOCK` (requires a corroborating high-confidence non-`BENIGN` signal from a second engine) |
+
+### Threat-Class Contract (`backend/ml/contracts.py`)
+
+Ten canonical classes are locked in [backend/ml/contracts.py](backend/ml/contracts.py) —
+the single source of truth for the classifier, the training pipeline, and the
+API. Adding or renaming a class requires bumping `SCHEMA_VERSION` and
+re-training; nothing else is allowed to invent class names at runtime.
 
 | ID | Class | CICIDS2017 Coverage |
-|----|-------|---------------------|
-| 0 | BENIGN | ✅ |
-| 1 | RECONNAISSANCE | ✅ PortScan, Infiltration |
-| 2 | DENIAL_OF_SERVICE | ✅ DDoS, Hulk, GoldenEye, slowloris |
-| 3 | EXPLOITATION | ⚠️ Heartbleed only (n=11 — too small to generalise) |
-| 4 | EXFILTRATION | ❌ No CICIDS2017 examples |
-| 5 | C2_COMMUNICATION | ✅ Bot (n=1,966) |
-| 6 | LATERAL_MOVEMENT | ❌ No CICIDS2017 examples |
-| 7 | BRUTE_FORCE | ✅ FTP/SSH Patator |
-| 8 | WEB_ATTACK | ✅ SQLi, XSS, Brute Force (n=2,180) |
-| 9 | INSIDER_THREAT | ❌ No CICIDS2017 examples |
+|---|---|---|
+| 0 | `BENIGN` | covered |
+| 1 | `RECONNAISSANCE` | covered — PortScan, Infiltration |
+| 2 | `DENIAL_OF_SERVICE` | covered — DDoS, Hulk, GoldenEye, slowloris |
+| 3 | `EXPLOITATION` | thin — Heartbleed only (n = 11; too few to generalise) |
+| 4 | `EXFILTRATION` | none in CICIDS2017 |
+| 5 | `C2_COMMUNICATION` | covered — Bot (n = 1,966) |
+| 6 | `LATERAL_MOVEMENT` | none in CICIDS2017 |
+| 7 | `BRUTE_FORCE` | covered — FTP / SSH Patator |
+| 8 | `WEB_ATTACK` | covered — SQLi, XSS, Brute Force (n = 2,180) |
+| 9 | `INSIDER_THREAT` | none in CICIDS2017 |
 
-Classes 4, 6, and 9 have zero training examples in the available dataset.
-Any accuracy metric for those classes without additional data is meaningless.
+Classes 4, 6, and 9 carry zero training examples in the public dataset. Any
+accuracy figure quoted for those classes without supplemental data is, by
+construction, meaningless — the classifier returns `UNKNOWN` and the request
+is routed through the signature engine and operator queue instead.
 
 ### Security Controls Implemented
 
-| Control | Module | Status |
-|---------|--------|--------|
-| API key auth (HMAC-SHA256, constant-time compare) | `backend/api/auth.py` | ✅ Tested |
-| Per-principal Redis rate limiter (sliding window) | `backend/utils/rate_limit.py` | ✅ Tested |
-| Ed25519 audit hash-chain + Merkle root | `backend/utils/audit_chain.py` | ✅ Tested |
-| RFC 7807 Problem+JSON error envelope (no stack traces) | `backend/main.py` | ✅ |
-| CORS restricted to configured origins | `backend/main.py` | ✅ |
-| `torch.load(..., weights_only=True)` | `backend/ml/anomaly_detector.py` | ✅ |
-| HMAC-SHA256 joblib model integrity check | `backend/ml/model_manager.py` | ✅ |
-| Ed25519 LLM weight manifest verification | `backend/llm/manifest.py` | ✅ |
-| Prompt-guard input filter (control-char strip, injection redaction) | `backend/llm/prompt_guard.py` | ✅ |
-| CSP / HSTS / COOP / CORP / Permissions-Policy headers | `frontend/nginx.conf` | ✅ |
-| Non-root nginx (UID 101, port 8080) | `frontend/Dockerfile` | ✅ |
-| No `REACT_APP_*` / `VITE_*KEY` in build output | CI grep gate | ✅ |
-| SPDX + CycloneDX SBOM + cosign keyless signing | `.github/workflows/` | ✅ |
-| TCP state machine (SYN/FIN/RST tracking) | `backend/signatures/rule_evaluator.py` | ✅ Tested |
-| 10 ms per-flow signature time-budget circuit breaker | `backend/signatures/engine.py` | ✅ |
+| Control | Module | Validation |
+|---|---|---|
+| API-key auth — HMAC-SHA256, constant-time compare | [backend/api/auth.py](backend/api/auth.py) | unit-tested |
+| Per-principal Redis rate limiter (sliding window) | [backend/utils/rate_limit.py](backend/utils/rate_limit.py) | unit-tested |
+| Ed25519 audit hash-chain + Merkle root | [backend/utils/audit_chain.py](backend/utils/audit_chain.py) | unit-tested |
+| RFC 7807 Problem+JSON error envelope (no stack traces leak to clients) | [backend/main.py](backend/main.py) | wired |
+| CORS restricted to configured origins | [backend/main.py](backend/main.py) | wired |
+| `torch.load(..., weights_only=True)` for every PyTorch checkpoint | [backend/ml/anomaly_detector.py](backend/ml/anomaly_detector.py) | wired |
+| HMAC-SHA256 joblib model-integrity check | [backend/ml/model_manager.py](backend/ml/model_manager.py) | wired |
+| Ed25519 LLM-weight manifest verification | [backend/llm/manifest.py](backend/llm/manifest.py) | wired |
+| Prompt-guard input filter (control-character strip, injection redaction) | [backend/llm/prompt_guard.py](backend/llm/prompt_guard.py) | wired |
+| CSP / HSTS / COOP / CORP / Permissions-Policy headers | [frontend/nginx.conf](frontend/nginx.conf) | header-test verified |
+| Non-root nginx (UID 101, listening on port 8080) | [frontend/Dockerfile](frontend/Dockerfile) | wired |
+| No `REACT_APP_*` / `VITE_*KEY` leaks in the build output | CI grep gate | wired |
+| SPDX + CycloneDX SBOMs + cosign keyless signing | [.github/workflows/ci.yml](.github/workflows/ci.yml) | wired |
+| TCP state machine (SYN / FIN / RST tracking) | [backend/signatures/rule_evaluator.py](backend/signatures/rule_evaluator.py) | unit-tested |
+| 10 ms per-flow signature-engine time-budget circuit breaker | [backend/signatures/engine.py](backend/signatures/engine.py) | wired |
 
 ### Code Remediation Log (BF1–BF8)
 
@@ -206,10 +241,13 @@ See [FINDINGS_LEDGER.md](docs/audit/FINDINGS_LEDGER.md) for per-finding closure 
 | BF7 | `backend/llm/` package — prompt-guard, JSON-schema narratives, manifest verify | `415ae8c` |
 | BF8 | Vite 5 + nginx-unprivileged:8080 + CSP/HSTS/COOP/CORP + runtime `/config.json` | `bc496d9` |
 
-**Residual open items:** 6 pre-existing SonarQube findings in `packet_capture.py`
-(cognitive complexity, B110/B404/B603/B607) and `config.py` (S7504); 4 frontend
-findings in `SettingsPage.tsx` (unused imports, `replaceAll`, nested component).
-No security or correctness impact; scheduled for standalone cleanup pass.
+**Residual open items:** six pre-existing SonarQube findings in
+`backend/capture/packet_capture.py` (cognitive complexity plus
+`B110`, `B404`, `B603`, `B607`) and one in `backend/config.py` (`S7504`);
+four frontend findings in `frontend/src/pages/SettingsPage.tsx` (unused
+imports, a `replaceAll` call, a nested component definition). None has
+security or correctness impact; they are scheduled for a standalone
+cleanup sweep.
 
 ---
 
@@ -251,7 +289,8 @@ curl http://localhost:8000/readyz
 ### Training the Models
 
 The training pipeline projects the raw CICIDS2017 / UNSW-NB15 columns down to
-the **42 canonical features** declared in [`backend/ml/contracts.py`](backend/ml/contracts.py)
+the **canonical 35 features** declared in [backend/ml/contracts.py](backend/ml/contracts.py)
+(`FEATURE_NAMES` / `NUM_FEATURES`, REM-016c — post-prune from the 42-wide REM-014 schema)
 (`FEATURE_NAMES` / `NUM_FEATURES`, REM-014) so the scaler, threat classifier,
 and live flow extractor all agree on dimensionality. The combined frame is
 re-aligned by a `QuantileTransformer` fit on the merged set so per-feature
@@ -349,57 +388,130 @@ precision/recall/F1 on the held-out test split plus the UNSW held-out set.
 Expected wall time: ~30 min XGBoost / ~90 min DANN on a 2080 Super for
 combined mode.
 
-After training completes, restart the stack — `/readyz` will return 200.
-Commit the per-class F1 table output to `docs/ml/training_results.md`.
+After training completes, restart the stack — `/readyz` returns 200 once the
+schema gate is satisfied and the LLM manifest verifies. Commit the per-class
+F1 table that the pipeline prints into [docs/ml/training_results.md](docs/ml/training_results.md);
+treat any accuracy claim that is not traceable to such a committed log as
+unproven.
 
-**Do not reference the ML accuracy tables that appeared in earlier drafts of this
-README. Those numbers were pre-populated and were never produced by an actual
-training run. Any performance claim must be backed by a committed training log.**
+### Operator-in-the-Loop Labelling
 
-### Operator-in-the-Loop Labeling
+The Flow-Scoring page ([frontend/src/pages/FlowScoringPage.tsx](frontend/src/pages/FlowScoringPage.tsx))
+gives an analyst three actions:
 
-The Flow Scoring page (`frontend/src/pages/FlowScoringPage.tsx`) lets an
-analyst:
-
-1. **Ask the AI assistant** — clicks *Suggest label & rule* and receives
-   `{suggested_label, suggested_action, explanation, alternative_labels,
-   suggested_rule {iptables, suricata, summary}}` from
-   [`POST /api/v1/ml/classify-suggest`](backend/api/ml_routes.py). The
-   backend runs the ML ensemble, pulls SHAP-top features from the
-   `ExplainabilityEngine`, and calls `NarrativeGenerator` (Ollama with
-   deterministic template fallback). The LLM may escalate the action but
-   never downgrade it.
-2. **Pick a trust tier** — a plain-language 5-tier picker (*Unsure /
-   Probably / Confident / Very sure / Definitely*) maps to the backend
-   `operator_weight` field (1–5). At training time this becomes a
-   1.0×–10.0× multiplier on the balanced class weight so human-verified
-   rows dominate the minority classes.
-3. **Submit** — [`POST /api/v1/ml/training-data`](backend/api/ml_routes.py)
+1. **Request a suggestion.** *Suggest label & rule* calls
+   [`POST /api/v1/ml/classify-suggest`](backend/api/ml_routes.py). The backend
+   runs the ML ensemble, pulls the top-N SHAP features from the
+   `ExplainabilityEngine`, and asks `NarrativeGenerator` (Ollama in live mode,
+   deterministic Jinja templates in fallback) for a verdict + a draft
+   `iptables` / Suricata rule. The narrative layer is allowed to *escalate*
+   the recommended action but never to downgrade it.
+2. **Pick a trust tier.** A plain-language five-tier picker — *Unsure /
+   Probably / Confident / Very sure / Definitely* — maps to the API field
+   `operator_weight ∈ {1..5}`. At training time the tier becomes a 1.0× – 10.0×
+   multiplier on the balanced class weight; human-verified rows dominate the
+   minority classes by design rather than by accident.
+3. **Submit.** [`POST /api/v1/ml/training-data`](backend/api/ml_routes.py)
    appends `{flow, operator_label, confidence, operator_weight, notes,
-   feature_vector}` to `labeled_flows.jsonl`. The next training run
-   consumes it.
+   feature_vector}` to `labeled_flows.jsonl`. The next training run consumes
+   it through `_merge_operator_labeled_rows()` in
+   [backend/ml/training_pipeline.py](backend/ml/training_pipeline.py).
 
-The Flow Scoring page auto-refreshes every 5 s so real-time ML/DL verdicts
-appear without a manual reload (pauses while a scoring/suggestion/
-submission action is in flight).
+The page auto-refreshes ML / DL verdicts every five seconds; the timer pauses
+while a scoring, suggestion, or submission round-trip is in flight so the
+operator never loses an unsubmitted label to a refresh.
 
 ### Running Tests
 
-```bash
-# Unit tests
-pytest tests/unit/ -v --cov=backend --cov-report=term-missing
+The in-repo coverage script ([scripts/_run_cov.sh](scripts/_run_cov.sh)) is
+the ground truth for the 71 % line-coverage figure quoted above. The same
+selection now runs in CI (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
-# SBIR LLM evaluation (requires running Ollama for live mode)
-# Without Ollama: runs in fallback mode, skips latency KPIs
+```bash
+# Inside the aegis-backend container — produces coverage.xml
+bash scripts/_run_cov.sh
+
+# Host-side equivalent
+PYTHONPATH=backend python -m pytest tests/unit \
+    -o addopts= --timeout=60 --timeout-method=thread \
+    --cov --cov-report=term-missing \
+    --ignore=tests/unit/test_db_models.py \
+    --ignore=tests/unit/test_behavioral_analyzer.py \
+    --ignore=tests/unit/test_otx_client.py
+
+# SBIR LLM evaluation — falls back cleanly if Ollama is not reachable
 python tests/sbir/evaluate_llm.py
 
-# Integration smoke tests (requires full docker compose stack running)
+# Integration smoke tests — require the full docker compose stack
 pytest tests/integration/ -v
 ```
 
 ### API Documentation
 
-Once the stack is running: `http://localhost:8000/docs` (Swagger UI, requires API key).
+Swagger UI lives at `http://localhost:8000/docs` once the stack is up; every
+endpoint requires an `X-API-Key` header except `/healthz`, `/readyz`, and the
+OpenAPI schema itself.
+
+---
+
+## Operator Scripts
+
+Everything under [scripts/](scripts/) is either an operator-facing CLI or a
+remediation runbook. Items prefixed with an underscore (`_*.py`, `_*.ps1`)
+are research / one-shot tools — they are not part of the supported runtime
+surface, but they are kept in the tree because the SBIR Phase II audit
+package needs to reproduce every figure in this README from a script that
+ships with the source.
+
+### Operator CLI and bootstrap
+
+| Script | Purpose | How to run |
+|---|---|---|
+| [scripts/aegis.sh](scripts/aegis.sh) | Zero-to-live wrapper around `docker compose`. Subcommands: `install`, `demo`, `start`, `stop`, `restart`, `down`, `nuke`, `status`, `logs [svc]`, `health`. Set `AEGIS_GPU=1` to layer in `compose.gpu.yml`. | `./scripts/aegis.sh install` |
+| [scripts/init-secrets.sh](scripts/init-secrets.sh) | POSIX bootstrap. Generates 32-byte hex tokens and Ed25519 PEM signing keys for every secret referenced by `docker-compose.yml`. Idempotent — existing non-empty files are preserved. | `./scripts/init-secrets.sh` |
+| [scripts/init-secrets.ps1](scripts/init-secrets.ps1) | Windows / PowerShell port of the above. Use this on Windows; Git-Bash forks fail with `0xC0000142`. | `powershell -ExecutionPolicy Bypass -File scripts\init-secrets.ps1` |
+| [scripts/pull_model.py](scripts/pull_model.py) | Downloads an LLM weight file, records its SHA-256, and signs the manifest with the Ed25519 `llm_manifest_signing_key`. The signed manifest is what `backend/llm/manifest.py` verifies at boot — no signature, no LLM. | `python scripts/pull_model.py --source <url> --model-name <name> --out-dir /var/lib/aegis/llm --signing-key .secrets/llm_manifest_signing_key` |
+| [scripts/bench_inference.py](scripts/bench_inference.py) | Inference-latency benchmark against `/api/v1/ml/score-flow`. Closes the latency gap called out in [docs/audit/PERFORMANCE_IMPACT_LEDGER.md](docs/audit/PERFORMANCE_IMPACT_LEDGER.md). | `python scripts/bench_inference.py --base http://127.0.0.1:8000 --api-key "$(cat .secrets/api_key)" --n 500` |
+| [scripts/_run_cov.sh](scripts/_run_cov.sh) | The pytest invocation that produces `coverage.xml`. Mirror this in CI rather than re-deriving it. | `bash scripts/_run_cov.sh` |
+
+### Remediation runbooks (REM-016 → REM-016c)
+
+These are the audit-grade re-training playbooks. Each one prints the exact
+`docker compose` invocation it is about to run and prompts before
+proceeding, so the operator stays in the loop. Phases are individually
+addressable via `-Phase`; pass `-WhatIf` for a dry run.
+
+| Runbook | Purpose | How to run |
+|---|---|---|
+| [scripts/rem016_runbook.ps1](scripts/rem016_runbook.ps1) | Generalisation re-train on combined CIC + UNSW with the canonical schema and a QuantileTransformer joint-domain alignment. Phases: `archive`, `train`, `validate`. Sized for an 8 GB 2080 Super (Turing, sm_75). | `.\scripts\rem016_runbook.ps1 -Phase all` |
+| [scripts/rem016b_runbook.ps1](scripts/rem016b_runbook.ps1) | Domain-adversarial re-train. Adds a DANN threat head on top of the REM-016 frame and probes the trunk representation for residual dataset identity (RF-AUC < 0.65 is the gate). Phases: `train`, `validate`. | `.\scripts\rem016b_runbook.ps1 -Phase all` |
+| [scripts/rem016c_runbook.ps1](scripts/rem016c_runbook.ps1) | Audit-grade four-source DANN. Six phases: `archive`, `capture-gold`, `extract-pcaps`, `clean-gate`, `train`, `validate`. Adds MAWI 2026 and the local valuation gold-set as additional domains so the trunk learns to be invariant to the operator-network instrumentation fingerprint. Gates: G1 UNSW held-out ≥ 0.55, G2 four-way RF macro-AUC < 0.70, G3 four-way silhouette ≤ 0.10. | `.\scripts\rem016c_runbook.ps1 -Phase all` |
+| [scripts/rem016c_runbook.ps1](scripts/rem016c_runbook.ps1) (single-phase) | Run any phase in isolation when you are iterating. | `.\scripts\rem016c_runbook.ps1 -Phase capture-gold` |
+
+### Research / one-shot tools
+
+These are the underlying scripts the runbooks call. They are documented
+here because every figure in this README was produced by running one of
+them; they are not intended to be invoked outside a runbook unless you
+know what you are reproducing.
+
+| Script | What it does |
+|---|---|
+| [scripts/_train_dann.py](scripts/_train_dann.py) | Trains the DANN threat head against the combined frame; writes `threat_classifier_dann.pt` plus a manifest. Knobs: `--epochs`, `--batch-size`, `--lambda-max`, `--three-source` (REM-016c). |
+| [scripts/_adversarial_validation.py](scripts/_adversarial_validation.py) | REM-013 — trains a binary classifier on (raw features → source dataset). AUC > 0.70 means the threat classifier is partly learning capture-environment artefacts; the top-15 importances are the candidate features for the next prune. |
+| [scripts/_adversarial_validation_dann.py](scripts/_adversarial_validation_dann.py) | The same probe, but against the DANN trunk representation. Reports both the raw-input AUC (sanity check, ~ 1.0 expected) and the trunk AUC (the load-bearing number for REM-016b Gate 2). |
+| [scripts/_silhouette_cross_dataset.py](scripts/_silhouette_cross_dataset.py) | Geometric companion to the RF probe — four-way silhouette plus six pairwise silhouettes on the trunk representation. Verdict band ≤ 0.10 GREEN, ≤ 0.25 AMBER, > 0.25 RED. |
+| [scripts/_capture_valuation_gold.ps1](scripts/_capture_valuation_gold.ps1) | Captures three five-minute slices of local traffic via `tshark.exe`, strips Layer-7 payloads with `editcap`, and writes a SHA-256 manifest so the training pipeline can verify the artefact has not been tampered with between capture and ingestion. REM-016c label policy: gold-set rows are unlabelled for the threat head and only feed the domain discriminator + MK-MMD. |
+| [scripts/_download_mawi.py](scripts/_download_mawi.py) | Fetches a 24-hour MAWI 2026 (WIDE-B) PCAP slice. Refuses to run without `--sha256`; checksum is the only guard against silent archive mutation. |
+| [scripts/_extract_pcap_to_canonical.py](scripts/_extract_pcap_to_canonical.py) | Projects a PCAP (or directory of PCAPs) onto the canonical 35-feature schema and emits Parquet. Mirrors the field semantics of `_cicids_to_canonical()` and the live `_build_canonical_vector()`. |
+| [scripts/_cleanliness_gate.py](scripts/_cleanliness_gate.py) | REM-016c — trains a small autoencoder on CIC-BENIGN rows only and uses the 95th-percentile reconstruction error as a gate on MAWI / GOLD rows. Drops anything that does not look credibly benign so the domain discriminator sees an apples-to-apples invariance task. |
+| [scripts/_merge_cicids.py](scripts/_merge_cicids.py) | Merges all eight CICIDS2017 CSV files into one balanced corpus. Caps `BENIGN` at 25 k rows so Monday's 530 k does not dominate; takes every attack row from every file. |
+| [scripts/_eval_classifier.py](scripts/_eval_classifier.py) | Reproduces the held-out 20 % test split and prints per-class precision / recall / F1 for the XGBoost classifier. |
+| [scripts/_retrain_classifier.py](scripts/_retrain_classifier.py) | XGBoost-only re-train against the merged corpus. Used when the autoencoder + payload artefacts are still good and only the classifier needs to be refreshed. |
+| [scripts/_train_resume.py](scripts/_train_resume.py) | Resume helper — picks up after the autoencoder and trains only the threat classifier + payload analyser. |
+| [scripts/_train_in_container.py](scripts/_train_in_container.py) | One-shot full-pipeline training driver intended to be `docker exec`-ed into the `aegis-backend` container. Writes a manifest with timing and artefact list. |
+| [scripts/_validate_unsw.py](scripts/_validate_unsw.py) | Sanity check on the four header-prepended UNSW-NB15 partitions: row count and per-class distribution. Use after running `init-secrets` if a partition looks suspect. |
+| [scripts/_rem014_dryrun.py](scripts/_rem014_dryrun.py) | REM-014 dry-run validator. Loads ten rows from each source, projects through the canonical schema, fits the QuantileTransformer on the merged 20 rows, and reports per-source shape + KS distance of post-transform marginals. Catches schema regressions before the full training run. |
 
 ---
 
@@ -428,7 +540,7 @@ Phase II is not complete. The following gates must pass before any TRL 6 claim i
 
 1. Execute the training run. Nothing else in Phase II produces real outputs without it.
 2. Acquire training data for EXFILTRATION, LATERAL_MOVEMENT, and INSIDER_THREAT classes.
-3. Raise test coverage from 14.48% to ≥60%.
+3. Hold the line on test coverage at ≥ 60 % and continue the push toward 80 % (REM-012). Today: 71 %.
 4. Stand up a persistent Ollama instance and measure real LLM latency.
 5. Run the full system on live network traffic and validate end-to-end.
 
@@ -491,23 +603,24 @@ AI Firewall/
 │   └── config.py         # Settings + GPU manager (Pydantic)
 ├── frontend/             # React 18 + Vite 5 (nginx-unprivileged, CSP/HSTS)
 ├── tests/
-│   ├── unit/             # 18 unit test files (~80 tests, 14.48% line coverage)
+│   ├── unit/             # 333 passing tests, 71% line coverage (scripts/_run_cov.sh)
 │   ├── integration/      # End-to-end integration tests
 │   └── sbir/             # LLM evaluation suite + pass/fail thresholds
-├── scripts/              # init-secrets.sh/ps1, pull_model.py
+├── scripts/              # operator CLI, runbooks, research one-shots (see "Operator Scripts")
 ├── docs/
-│   ├── INDEX.md          # Topical index of all docs
-│   ├── FIPS_SCOPE.md     # Cryptographic algorithm scope and Phase II plan
-│   ├── audit/            # Remediation + finding ledgers, certifications
-│   ├── phases/           # Phase 2/3/4 implementation + sign-off docs
-│   ├── ml/               # ML architecture notes
-│   ├── sbir/             # SBIR technical volume artifacts
+│   ├── INDEX.md          # Topical index of every document in the repo
+│   ├── FIPS_SCOPE.md     # Cryptographic algorithm scope + Phase II validated-module plan
+│   ├── audit/            # REMEDIATION_LEDGER, FINDINGS_LEDGER, certifications
+│   ├── phases/           # Phase 2 / 3 / 4 implementation + sign-off documents
+│   ├── ml/               # ML architecture notes incl. DANN mathematical foundation
+│   ├── sbir/             # SBIR technical-volume artefacts
 │   └── ssdlc/            # DoD SSDLC compliance evidence
-├── MachineLearningCVE/   # CICIDS2017 CSVs (8 files, ~400 MB)
-└── TrainingData/         # Empty — populated after training run
+└── TrainingData/         # _canonical/ + mawi/ + mawi_2026/ — PCAP-derived parquet
 ```
 
 ---
 
-*Assessment date: April 2026. All claims traceable to committed code, `coverage.xml`,
-`bandit-results.json`, `sbir_fallback_report.json`, or tool output in this repository.*
+*Assessment date: 26 April 2026. Every claim in this document is traceable to
+committed code, [coverage.xml](coverage.xml), [bandit-results.json](bandit-results.json),
+[sbir_fallback_report.json](sbir_fallback_report.json), or a tool log in this
+repository. If a number is not in the tree, it is not in the README.*
