@@ -19,7 +19,9 @@
 
 services:
   ollama:
-    image: ollama/ollama:0.4.7
+    # Pinned by digest for SSDLC reproducibility.
+    # Tag at pin time: ollama/ollama:0.4.7 (linux/amd64).
+    image: ollama/ollama:0.4.7@sha256:feebab67a9e5494a5fd54fa2755e21b05b9c0f61033d093cd58c986aaacde485
     container_name: aegis-ollama
     restart: unless-stopped
     # Keep the model server on its own gated network — only the backend

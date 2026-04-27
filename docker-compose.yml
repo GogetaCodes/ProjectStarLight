@@ -132,7 +132,10 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       GPU_ENABLED: "${GPU_ENABLED:-true}"
       GPU_DEVICE_ID: "${GPU_DEVICE_ID:-0}"
-      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      # Do NOT set NVIDIA_VISIBLE_DEVICES here. The Container Toolkit
+      # populates it from the `deploy.resources.reservations.devices`
+      # block below; setting it explicitly to "all" silently overrides
+      # the count: 1 reservation and exposes every host GPU.
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
       MODEL_CACHE_DIR: /var/lib/aegis/models
       AUDIT_LOG_DIR: /var/log/aegis/audit
@@ -176,7 +179,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              count: all
+              count: 1
               capabilities: [gpu]
     depends_on:
       postgres: { condition: service_healthy }

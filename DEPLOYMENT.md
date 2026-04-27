@@ -19,8 +19,8 @@
 - 16 GB RAM
 - 50 GB disk space
 - NVIDIA GPU (2070 Super or equivalent)
-- NVIDIA Driver 545+
-- CUDA Toolkit 12.2+
+- NVIDIA Driver 560+ (required by the CUDA 12.6 base image; older drivers will fail container start)
+- CUDA Toolkit 12.6+ (host-side `nvidia-smi` only — the runtime ships in the container)
 - Docker with NVIDIA Container Runtime
 
 ## Pre-Deployment Checklist
@@ -33,11 +33,11 @@ nvidia-smi
 
 # Expected output:
 # GPU 0: NVIDIA GeForce RTX 2070 SUPER
-# Driver Version: xxx
-# CUDA Version: 12.2
+# Driver Version: 560+ (or newer)
+# CUDA Version: 12.6 (or newer)
 
 # 2. Verify NVIDIA Container Runtime
-docker run --rm --gpus all nvidia/cuda:12.2-runtime-ubuntu22.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:12.6.3-runtime-ubuntu22.04 nvidia-smi
 
 # 3. Verify Docker Compose
 docker-compose --version
@@ -88,7 +88,7 @@ REDIS_PASSWORD=redis_password_change_me
 docker-compose build
 
 # Verify GPU runtime is available
-docker run --rm --gpus all nvidia/cuda:12.2-runtime-ubuntu22.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:12.6.3-runtime-ubuntu22.04 nvidia-smi
 ```
 
 ### Step 3: Start Services
@@ -194,7 +194,7 @@ curl -H "X-API-Key: dev_key_insecure_change_in_production" \
 #     "limit_watts": 215.0
 #   },
 #   "status": "Healthy",
-#   "timestamp": "2024-01-01T12:00:00.000000"
+#   "timestamp": "2026-04-26T12:00:00.000000Z"
 # }
 ```
 
@@ -297,7 +297,7 @@ curl -H "X-API-Key: KEY" http://localhost:8000/api/v1/capture/stats | \
 nvidia-smi
 
 # 2. Verify Docker GPU support
-docker run --rm --gpus all nvidia/cuda:12.2-runtime-ubuntu22.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:12.6.3-runtime-ubuntu22.04 nvidia-smi
 
 # 3. Check backend logs
 docker-compose logs backend | grep -i gpu
@@ -417,5 +417,6 @@ docker-compose exec backend cat logs/audit.log > audit-$(date +%Y%m%d).jsonl
 
 ---
 
-**Last Updated:** Phase 1 Complete
-**Next Phase:** Phase 2 - ML Threat Detection Engines
+**Last updated:** April 26, 2026 (CUDA 12.6 / torch 2.5 base image; REM-016c pipeline live).
+**Status:** Phase 4 complete — 5-engine ML ensemble, signature engine, DANN threat classifier, Ed25519 audit chain, per-principal API keys, and LLM narrative layer all operational.
+**See also:** [REMEDIATION_LEDGER.md](REMEDIATION_LEDGER.md) for per-finding status; [docs/INDEX.md](docs/INDEX.md) for the topical doc index.

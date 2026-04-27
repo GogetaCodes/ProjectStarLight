@@ -616,7 +616,12 @@ class ThreatClassifierDANN:
         logger.info("DANN classifier saved to %s", path)
 
     def load(self, path: str) -> None:
-        ckpt = torch.load(path, map_location=self.device)
+        # weights_only=True (torch >=2.4): the checkpoint payload is just
+        # a state_dict tensor map plus a small primitive-typed config dict,
+        # so the safe-globals allowlist is sufficient. This also future-
+        # proofs the load against torch 2.6 where weights_only=True becomes
+        # the default and an unset call emits a UserWarning.
+        ckpt = torch.load(path, map_location=self.device, weights_only=True)
         self.config = ckpt["config"]
         # Honour persisted architecture if present (v3+); otherwise
         # fall back to defaults (v1/v2 ckpts).

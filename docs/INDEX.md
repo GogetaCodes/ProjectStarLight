@@ -14,6 +14,21 @@
 | [BUILD_INSTRUCTIONS.md](../BUILD_INSTRUCTIONS.md) | End-to-end build procedure, Docker layout, secrets |
 | [DEPLOYMENT.md](../DEPLOYMENT.md) | Compose overlays, production rollout, hardening |
 
+## 1a · Ticket-prefix glossary (for auditors)
+
+Comments and docstrings throughout the codebase reference internal ticket
+prefixes. Each prefix maps to a single source-of-truth ledger entry so a
+reviewer can trace any annotated line back to its remediation rationale,
+date, and verification evidence.
+
+| Prefix | Meaning | Source of truth |
+|--------|---------|-----------------|
+| `BF1`–`BF8` | Backend-fix work-stream that produced the Phase I code-complete baseline (health endpoints, contracts, error envelope, model-manager singleton, audit chain + per-principal API keys, LLM package, hardened frontend). Each BF is a single squashed commit. | [README.md](../README.md) § "Code Remediation Log (BF1–BF8)" |
+| `REM-001` … `REM-0NN` | Remediation findings raised against the Phase I baseline (e.g. REM-003 enforcement layer, REM-006 per-class support guard, REM-011 async LLM transport, REM-014 quantile transform, REM-016b DANN classifier, REM-016c measurement-invariance pipeline). | [REMEDIATION_LEDGER.md](../REMEDIATION_LEDGER.md) |
+| `Phase I` / `Phase II` | SBIR phase boundary. Phase I = current TRL 4–5 PoC; Phase II = the deployment target where the FIPS 140-3 validated module ships. | [FIPS_SCOPE.md](FIPS_SCOPE.md) |
+| `Phase 1`–`Phase 4` | Internal engineering milestones (capture → ML ensemble → explainability → signatures). Distinct from SBIR `Phase I/II`. | [PHASE_2_COMPLETE.md](../PHASE_2_COMPLETE.md), [PHASE_3_EXPLAINABILITY.md](../PHASE_3_EXPLAINABILITY.md), [PHASE_4_SIGNATURES.md](../PHASE_4_SIGNATURES.md) |
+| `# noqa: BLE001 — <reason>` | Deliberate broad-except retained for fail-soft paths (enforcement demotion, model-load resilience, training-loop robustness). Each occurrence carries an inline rationale clause after the `—`. | Inline in source |
+
 ## 2 · Phase deliverables (chronological)
 
 | Phase | Doc | Topic |
