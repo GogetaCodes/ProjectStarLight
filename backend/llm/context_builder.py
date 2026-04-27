@@ -14,7 +14,6 @@ from typing import Any, Dict, List, Optional
 from llm.contracts import ALLOWED_ACTIONS, ThreatContext
 from llm.prompt_guard import sanitize_scalar
 
-
 _TELEMETRY_KEYS = ("packets_per_second", "bytes_per_second", "duration_seconds")
 
 

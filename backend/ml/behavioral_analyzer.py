@@ -4,11 +4,12 @@ Uses graph-based analysis to detect lateral movement, command & control patterns
 data staging, and beaconing behavior.
 """
 import logging
-import numpy as np
-from typing import Dict, List, Optional, Set
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from typing import Dict, List
+
 import networkx as nx
+import numpy as np
 
 logger = logging.getLogger(__name__)
 

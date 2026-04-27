@@ -2,22 +2,20 @@
 Flow Analysis API Routes - Deep flow inspection with OS fingerprinting,
 IP intelligence, and ML-based categorization with detailed explanations.
 """
-import logging
 import json
-import math
+import logging
 import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Annotated, Dict, List, Any, Optional
 from datetime import datetime, timezone
-
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from typing import Annotated, Any, Dict, List, Optional
 
 from api.auth import get_api_key
 from config import settings
+from fastapi import APIRouter, Depends, Query
 from integrations.otx_client import get_otx_client
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -897,8 +895,8 @@ async def get_os_database(api_key: Annotated[str, Depends(get_api_key)] = ""):
 
 # â”€â”€ Demo Data Generator â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-import random
 import hashlib
+import random
 
 _DEMO_IPS = [
     ("192.168.1.10", 55), ("192.168.1.25", 127), ("10.0.0.5", 63),

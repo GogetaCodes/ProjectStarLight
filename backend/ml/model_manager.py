@@ -3,30 +3,31 @@ ML Model Manager - Orchestrates all threat detection models.
 Handles model loading, inference pipeline, performance monitoring,
 and continuous model updates.
 """
+import json
 import logging
 import os
-import json
-import time
 import threading
-from typing import Dict, Optional, List, Tuple
-from datetime import datetime, timezone
-import numpy as np
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import torch
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import torch
+from config import gpu_manager, settings
+from integrations.otx_client import get_otx_client
+from signatures.engine import SignatureEngine
 
 from .anomaly_detector import AnomalyDetectionEngine
-from .threat_classifier import ThreatClassifier
-from .payload_analyzer import PayloadAnalysisEngine
 from .behavioral_analyzer import BehavioralAnalyzer
 from .contracts import (
     FEATURE_NAMES,
     NUM_FEATURES,
     UNKNOWN_CLASS_NAME,
 )
-from signatures.engine import SignatureEngine
-from config import gpu_manager, settings
-from integrations.otx_client import get_otx_client
+from .payload_analyzer import PayloadAnalysisEngine
+from .threat_classifier import ThreatClassifier
 
 logger = logging.getLogger(__name__)
 

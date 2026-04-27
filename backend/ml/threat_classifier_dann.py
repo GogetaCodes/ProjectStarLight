@@ -44,7 +44,6 @@ Outputs:
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 from typing import Dict, List, Optional, Tuple
@@ -57,11 +56,17 @@ from torch.utils.data import DataLoader, TensorDataset, WeightedRandomSampler
 
 try:
     from backend.ml.contracts import (
-        THREAT_CLASSES, FEATURE_NAMES, NUM_FEATURES, SCHEMA_VERSION,
+        FEATURE_NAMES,
+        NUM_FEATURES,
+        SCHEMA_VERSION,
+        THREAT_CLASSES,
     )
 except ModuleNotFoundError:
     from ml.contracts import (  # type: ignore
-        THREAT_CLASSES, FEATURE_NAMES, NUM_FEATURES, SCHEMA_VERSION,
+        FEATURE_NAMES,
+        NUM_FEATURES,
+        SCHEMA_VERSION,
+        THREAT_CLASSES,
     )
 
 logger = logging.getLogger(__name__)

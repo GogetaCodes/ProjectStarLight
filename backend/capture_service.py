@@ -2,17 +2,17 @@
 Packet capture service - runs independently, streams captured packets to Redis.
 This is the separate service that feeds the FastAPI backend.
 """
-import logging
-import asyncio
 import json
+import logging
 import math
 from typing import Optional
+
 import redis
-from redis import Redis
-from config import settings, gpu_manager
-from capture.packet_capture import PacketCapture, PacketMetadata
-from capture.flow_tracker import FlowTracker, NetworkFlow
+from capture.flow_tracker import FlowTracker
 from capture.metadata_extractor import MetadataExtractor
+from capture.packet_capture import PacketCapture, PacketMetadata
+from config import gpu_manager, settings
+from redis import Redis
 from utils.audit_logging import log_audit_event
 
 

@@ -18,10 +18,10 @@ import logging
 from typing import List
 
 from .base import (
-    Enforcer,
     EnforcementMode,
     EnforcementRequest,
     EnforcementResult,
+    Enforcer,
 )
 
 logger = logging.getLogger(__name__)

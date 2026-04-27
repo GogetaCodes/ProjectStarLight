@@ -2,11 +2,10 @@
 Configuration management for AI Firewall backend.
 Handles GPU detection, database setup, API config.
 """
-import os
 import logging
-from typing import Optional
-from pydantic_settings import BaseSettings
+import os
 
+from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
 

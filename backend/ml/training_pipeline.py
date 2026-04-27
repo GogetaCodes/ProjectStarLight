@@ -3,13 +3,17 @@ Phase 2 Model Training Pipeline
 Handles data loading, preprocessing, training, and validation for all ML models.
 Supports CICIDS2017, UNSW-NB15, and local custom datasets.
 """
+import json
 import logging
 import os
-import json
+from typing import Dict, List, Optional, Tuple
+
+import joblib
 import numpy as np
 import pandas as pd
-from typing import Tuple, Optional, Dict, List
+from config import gpu_manager
 from sklearn.model_selection import train_test_split
+
 # REM-014: switched StandardScaler → QuantileTransformer. StandardScaler
 # subtracts the per-feature mean and divides by std-dev, so any per-dataset
 # offset in mean/variance (lab-bias features such as flow_duration,
@@ -24,19 +28,16 @@ from sklearn.model_selection import train_test_split
 # fit cost.
 from sklearn.preprocessing import QuantileTransformer
 from sklearn.utils.class_weight import compute_sample_weight
-import joblib
-import torch
 
 from .anomaly_detector import AnomalyDetectionEngine
-from .threat_classifier import ThreatClassifier
-from .payload_analyzer import PayloadAnalysisEngine
 from .contracts import (
     FEATURE_NAMES,
-    NUM_FEATURES,
     MINIMUM_SAMPLES_PER_CLASS,
+    NUM_FEATURES,
     compute_class_support,
 )
-from config import gpu_manager
+from .payload_analyzer import PayloadAnalysisEngine
+from .threat_classifier import ThreatClassifier
 
 logger = logging.getLogger(__name__)
 

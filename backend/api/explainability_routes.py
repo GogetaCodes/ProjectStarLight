@@ -3,13 +3,14 @@ Explainability API Routes - FastAPI endpoints for threat explanation data.
 Provides SHAP values, attention heatmaps, behavioral factors for security operations.
 """
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from typing import Dict, List, Optional
 from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
 import numpy as np
-from ml.explainability_engine import ExplainabilityEngine
 from api.auth import get_api_key
+from fastapi import APIRouter, Depends, HTTPException
+from ml.explainability_engine import ExplainabilityEngine
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 

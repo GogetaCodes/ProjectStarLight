@@ -9,11 +9,10 @@ decisions with a default-deny posture for high-risk traffic.
 Response actions: ALLOW, DROP, REDIRECT_HONEYPOT, RATE_LIMIT, ALERT, QUARANTINE.
 """
 import logging
-import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Dict, List, Optional, Any
-from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 

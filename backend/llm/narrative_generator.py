@@ -30,8 +30,6 @@ import time
 from typing import Any, Dict, Optional
 
 import httpx
-from pydantic import ValidationError
-
 from llm.contracts import (
     ALLOWED_ACTIONS,
     ALLOWED_SEVERITIES,
@@ -40,6 +38,7 @@ from llm.contracts import (
     ThreatContext,
 )
 from llm.prompt_guard import sanitize_scalar, sanitize_string_list, sanitize_telemetry
+from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 

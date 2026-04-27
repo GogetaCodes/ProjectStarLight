@@ -20,7 +20,6 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List
 
-
 # Maximum length of any single sanitized scalar that reaches the prompt.
 # The narrative generator hard-fails longer inputs so a malicious actor
 # cannot drown out the system instructions with a 100 kB payload.

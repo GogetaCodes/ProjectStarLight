@@ -3,10 +3,9 @@ Custom Rule Evaluator - Evaluates threshold, sequence, time-based, and geo rules
 Provides flexible rule evaluation logic for custom threat detection.
 """
 import logging
-from typing import Dict, List, Optional
-from datetime import datetime, timedelta, timezone
 from collections import defaultdict
-import re
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 

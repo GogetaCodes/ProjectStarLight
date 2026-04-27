@@ -67,7 +67,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
-
 from utils.fips_crypto import sha256_bytes, sha256_hex
 
 logger = logging.getLogger(__name__)

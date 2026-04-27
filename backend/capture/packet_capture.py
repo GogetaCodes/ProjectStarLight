@@ -3,13 +3,13 @@ Packet capture engine using Scapy.
 Performs full OSI layer analysis (Layers 1-7).
 """
 import logging
-from typing import Dict, List, Any, Optional, Callable
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from dataclasses import dataclass, asdict
+from typing import Any, Callable, Dict, List, Optional
 
-from scapy.all import sniff, IP, IPv6, TCP, UDP, ICMP, DNS, DNSQR, Raw
+from scapy.all import DNS, DNSQR, ICMP, IP, TCP, UDP, IPv6, Raw, sniff
 from scapy.layers.inet import IP
-from scapy.layers.l2 import Ether, ARP
+from scapy.layers.l2 import Ether
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +127,8 @@ class PacketCapture:
     @staticmethod
     def _enumerate_linux_interfaces() -> List[Dict[str, Any]]:
         """List network interfaces on Linux/macOS with name, description, and IP."""
-        import os, subprocess
+        import os
+        import subprocess
         ifaces: List[Dict[str, Any]] = []
 
         # Prefer psutil if installed (gives IPs + flags)
@@ -202,7 +203,8 @@ class PacketCapture:
         we always capture on the same interface the kernel would use for
         outbound traffic — not on a Docker bridge or veth pair.
         """
-        import subprocess, re
+        import re
+        import subprocess
         try:
             out = subprocess.check_output(
                 ["ip", "route", "get", "1.1.1.1"],

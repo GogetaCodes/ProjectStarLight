@@ -28,9 +28,8 @@ Currently scaffolded for Ollama integration (Phase 3.5+).
 Generates human-readable threat summaries from explainability data.
 """
 import logging
-from typing import Optional, Dict
 from datetime import datetime, timezone
-import json
+from typing import Dict
 
 logger = logging.getLogger(__name__)
 

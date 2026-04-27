@@ -3,10 +3,10 @@ YARA Rule Management - Wrapper for YARA pattern matching.
 Handles compilation, caching, and efficient matching of binary/payload patterns.
 """
 import logging
+import os
 import threading
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
-import os
 
 logger = logging.getLogger(__name__)
 

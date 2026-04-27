@@ -2,14 +2,13 @@
 Threat Intelligence API Routes — OTX enrichment, IP reputation lookups, and status.
 """
 import logging
-from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone
-
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from typing import Any, Dict, List, Optional
 
 from api.auth import get_api_key
-from integrations.otx_client import get_otx_client, OTXIPReputation
+from fastapi import APIRouter, Depends, HTTPException, Query
+from integrations.otx_client import get_otx_client
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -241,8 +240,8 @@ async def get_ioc_trends(
     IOC trend data — threat class counts bucketed into hourly intervals
     for the Threat Intel dashboard trend chart.
     """
-    from datetime import timedelta
     import collections
+    from datetime import timedelta
 
     lock = _ip_lock()
     with lock:

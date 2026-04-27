@@ -8,16 +8,16 @@ from :mod:`backend.ml.contracts` — the canonical source of truth.
 Local copies are forbidden.
 """
 import logging
-import numpy as np
-import xgboost as xgb
-from typing import Dict, List, Tuple, Optional
-from sklearn.preprocessing import LabelEncoder
-from sklearn.metrics import classification_report, confusion_matrix, f1_score
-import joblib
 from datetime import datetime, timezone
-import shap
+from typing import Dict, List, Optional, Tuple
 
-from .contracts import THREAT_CLASSES, FEATURE_NAMES
+import numpy as np
+import shap
+import xgboost as xgb
+from sklearn.metrics import classification_report, confusion_matrix, f1_score
+from sklearn.preprocessing import LabelEncoder
+
+from .contracts import FEATURE_NAMES, THREAT_CLASSES
 
 logger = logging.getLogger(__name__)
 

@@ -4,36 +4,35 @@ Main application entry point with API endpoints.
 """
 import logging
 import os
-import time
-import threading
-from typing import Dict, Any, Optional
-from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, Depends, HTTPException, status, Request
+from api import (
+    explainability_routes,
+    flow_routes,
+    llm_routes,
+    ml_routes,
+    signature_routes,
+    threat_intel_routes,
+    websocket_routes,  # REM-004
+)
+from api.auth import verify_api_key_header
+from config import gpu_manager, settings, validate_required_settings
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from llm.manifest import verify_manifest_from_env
+from llm.narrative_generator import NarrativeGenerator
+from ml.explainability_engine import ExplainabilityEngine
 from pydantic import BaseModel
-
-from config import settings, gpu_manager, validate_required_settings
-from utils.gpu_monitor import get_gpu_monitor, shutdown_gpu_monitor
+from response.engine import AdaptiveResponseEngine
+from signatures.engine import SignatureEngine
 from utils.audit_logging import log_api_call, log_audit_event
 from utils.errors import AegisError, ErrorCode
-from utils.rate_limit import client_ip_from_request, get_limiter
-from api.auth import verify_api_key_header
-from api import explainability_routes
-from api import signature_routes
-from api import flow_routes
-from api import threat_intel_routes
-from api import ml_routes
-from api import llm_routes
-from api import websocket_routes  # REM-004
-from ml.explainability_engine import ExplainabilityEngine
-from llm.narrative_generator import NarrativeGenerator
-from llm.manifest import verify_manifest_from_env
-from signatures.engine import SignatureEngine
-from response.engine import AdaptiveResponseEngine
 from utils.fips_crypto import fips_audit_report
+from utils.gpu_monitor import get_gpu_monitor, shutdown_gpu_monitor
+from utils.rate_limit import client_ip_from_request, get_limiter
 
 # Configure logging
 logging.basicConfig(
@@ -67,8 +66,9 @@ response_engine = AdaptiveResponseEngine()
 # REM-003: enforcement driver. Default ``monitor_only`` is built eagerly
 # so non-Linux dev hosts do not import pyroute2; the inline driver is
 # only constructed if ENFORCEMENT_MODE=inline at boot.
-from enforcement import build_enforcer_from_settings  # noqa: E402
 from config import settings as _aegis_settings  # noqa: E402
+from enforcement import build_enforcer_from_settings  # noqa: E402
+
 enforcer = build_enforcer_from_settings(_aegis_settings)
 
 # Will be populated when models are loaded
@@ -395,8 +395,8 @@ async def readyz() -> JSONResponse:
     # gated by ``models_loaded`` + ``redis``, not by manifest detail.
     try:
         if _models_loaded:
-            from ml.model_manager import get_model_manager
             from ml.contracts import THREAT_CLASSES  # canonical list
+            from ml.model_manager import get_model_manager
             mgr = get_model_manager()
             disabled = sorted(
                 set(getattr(mgr, "_undertrained_classes", set()))
@@ -467,8 +467,9 @@ async def get_gpu_status(api_key: str = Depends(verify_api_key_header)) -> GPUSt
 async def get_capture_stats(api_key: str = Depends(verify_api_key_header)) -> CaptureStatsResponse:
     """Get packet capture statistics from capture service."""
     try:
-        import redis
         import json
+
+        import redis
 
         redis_client = redis.Redis(
             host=settings.REDIS_HOST,

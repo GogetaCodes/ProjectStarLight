@@ -4,18 +4,16 @@ AlienVault OTX (Open Threat Exchange) integration client.
 Queries OTX for IP/domain/hash reputation and pulse data, caches results,
 and provides enrichment signals that feed into the ML classification pipeline.
 """
-import logging
-import time
 import asyncio
-import hashlib
+import logging
 import threading
-from typing import Dict, Any, Optional, List
-from dataclasses import dataclass, field, asdict
-from datetime import datetime, timezone
+import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 import requests
-
 from config import settings
 
 logger = logging.getLogger(__name__)

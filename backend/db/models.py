@@ -7,13 +7,9 @@ reference (naive, not tz-aware). All column defaults now use
 :func:`_utcnow`, which returns an aware UTC timestamp.
 """
 from datetime import datetime, timezone
-from typing import Optional
-from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, DateTime, Text, Enum, ForeignKey, JSON
-)
+
+from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import relationship
-import enum
 
 Base = declarative_base()
 

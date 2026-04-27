@@ -3,11 +3,12 @@ Signature Detection API Routes - FastAPI endpoints for rule management and testi
 Provides CRUD operations for Snort, YARA, and custom rules.
 """
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
-from pydantic import BaseModel
-from typing import Dict, List, Optional
 from datetime import datetime, timezone
+from typing import Dict, Optional
+
 from api.auth import get_api_key
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 

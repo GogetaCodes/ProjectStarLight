@@ -20,11 +20,11 @@ import logging.handlers
 from typing import Tuple
 
 from .base import (
-    Enforcer,
     EnforcementMode,
     EnforcementRequest,
     EnforcementResult,
     EnforcementUnavailableError,
+    Enforcer,
 )
 
 logger = logging.getLogger(__name__)

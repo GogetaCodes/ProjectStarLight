@@ -1,16 +1,16 @@
 ﻿"""
 ML Model API Routes - Expose threat detection models via REST endpoints.
 """
-from fastapi import APIRouter, HTTPException, status, Depends
-from pydantic import BaseModel, Field
-from typing import Dict, List, Optional
 import json
 import logging
 import os
 import threading
 from datetime import datetime, timezone
+from typing import Dict, List, Optional
 
-from ml.model_manager import MLModelManager, get_model_manager
+from fastapi import APIRouter, Depends, HTTPException, status
+from ml.model_manager import get_model_manager
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
@@ -286,7 +286,6 @@ async def ingest_embedding(
     Score a flow, extract its latent embedding, and store it for projector display.
     Called automatically after each scored flow in production; exposed here for testing.
     """
-    import threading
     manager = get_model_manager()
 
     flow_dict = {
@@ -303,7 +302,6 @@ async def ingest_embedding(
     if manager.anomaly_detector and manager.anomaly_detector.autoencoder:
         try:
             features = manager.extract_flow_features(flow_dict)
-            import numpy as _np
             latent = manager.anomaly_detector.get_latent_embeddings(
                 features.reshape(1, -1)
             )[0]  # shape (latent_dim,)
@@ -628,10 +626,11 @@ async def classify_suggest(
     allow-lists, and the rule draft only echoes numeric / IP fields
     the caller already submitted.
     """
-    from datetime import datetime as _dt
     import time as _time
-    from llm.context_builder import build_threat_context
+    from datetime import datetime as _dt
+
     from api import llm_routes as _llm_routes
+    from llm.context_builder import build_threat_context
 
     manager = get_model_manager()
     start = _time.perf_counter()
@@ -978,9 +977,9 @@ async def propose_class(
     unique_labels = sorted({int(l) for l in labels if l >= 0})
 
     # ---- Step 3: summarise each cluster and generate LLM rationale ----
+    from api import llm_routes as _llm_routes
     from llm.contracts import ThreatContext
     from llm.prompt_guard import sanitize_scalar
-    from api import llm_routes as _llm_routes
 
     try:
         gen = _llm_routes._get_generator()

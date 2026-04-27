@@ -21,9 +21,9 @@ import logging
 from typing import Optional
 
 from .base import (
-    Enforcer,
     EnforcementMode,
     EnforcementUnavailableError,
+    Enforcer,
 )
 from .monitor_only import MonitorOnlyEnforcer
 

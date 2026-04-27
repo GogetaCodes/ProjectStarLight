@@ -27,7 +27,6 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-
 # The canonical severity labels the LLM is allowed to emit. Kept in lock-step
 # with ``backend.ml.contracts.SEVERITY_MAP`` so the narrative never contradicts
 # the classifier.

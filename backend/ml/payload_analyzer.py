@@ -4,13 +4,14 @@ Detects shellcode, obfuscated commands, polymorphic malware signatures.
 GPU-accelerated inference with attention-based explainability.
 """
 import logging
+from datetime import datetime, timezone
+from typing import Dict, Optional, Tuple
+
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from typing import Dict, Tuple, Optional
 from torch.utils.data import DataLoader, TensorDataset
-from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 

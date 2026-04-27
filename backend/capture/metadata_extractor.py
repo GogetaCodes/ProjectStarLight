@@ -2,12 +2,12 @@
 Metadata extraction pipeline - transforms artifacts into ML-ready features.
 """
 import logging
-from typing import Dict, List, Any, Optional
-import numpy as np
-from datetime import datetime
+from typing import Any, Dict
 
-from .packet_capture import PacketMetadata
+import numpy as np
+
 from .flow_tracker import NetworkFlow
+from .packet_capture import PacketMetadata
 
 logger = logging.getLogger(__name__)
 

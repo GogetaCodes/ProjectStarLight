@@ -14,12 +14,11 @@ import logging
 from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
-
 from api.auth import verify_api_key_header
+from fastapi import APIRouter, Depends, Request
 from llm.context_builder import build_threat_context
 from llm.narrative_generator import NarrativeGenerator
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 

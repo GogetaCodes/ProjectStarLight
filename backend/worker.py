@@ -35,7 +35,6 @@ import time
 from typing import Any, Dict, List, Optional
 
 import redis
-
 from config import settings
 
 logger = logging.getLogger("aegis.worker")

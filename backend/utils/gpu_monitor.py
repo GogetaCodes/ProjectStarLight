@@ -3,9 +3,8 @@ GPU monitoring utilities for real-time hardware status reporting.
 Integrates py3nvml for NVIDIA GPU metrics.
 """
 import logging
-import time
-from typing import Optional, Dict, Any
 from datetime import datetime, timezone
+from typing import Any, Dict, Optional
 
 try:
     import pynvml

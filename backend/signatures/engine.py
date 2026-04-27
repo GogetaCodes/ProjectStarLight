@@ -2,12 +2,11 @@
 Signature Detection Engine - Orchestrates Snort, YARA, and custom rules.
 Hybrid threat detection combining known signatures with ML models.
 """
+import ipaddress
 import logging
 import os
-from typing import Dict, List, Optional, Any
 from datetime import datetime, timezone
-import re
-import ipaddress
+from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -178,9 +177,10 @@ class SignatureEngine:
         """
         # Local import keeps the parser an internal implementation detail of
         # the signatures package and avoids a circular import at module load.
-        from signatures.snort_parser import parse_rules_files
-        from glob import glob
         import os.path
+        from glob import glob
+
+        from signatures.snort_parser import parse_rules_files
 
         if not os.path.isdir(directory):
             self.logger.warning(

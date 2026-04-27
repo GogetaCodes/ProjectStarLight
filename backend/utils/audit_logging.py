@@ -26,7 +26,6 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
 from pythonjsonlogger import jsonlogger
-
 from utils.audit_chain import GENESIS_HASH, chain_event
 from utils.errors import AegisError, ErrorCode
 

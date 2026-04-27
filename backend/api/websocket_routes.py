@@ -25,10 +25,9 @@ import logging
 from typing import Any, Dict, Optional
 
 import redis
+from config import settings
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
-
-from config import settings
 
 logger = logging.getLogger("aegis.ws.flows")
 

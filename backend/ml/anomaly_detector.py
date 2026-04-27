@@ -4,14 +4,15 @@ Detects network flows exhibiting statistical deviations from baseline behavior.
 GPU-accelerated inference with configurable thresholds.
 """
 import logging
+from datetime import datetime, timezone
+from typing import Dict, Optional, Tuple
+
+import joblib
 import numpy as np
 import torch
 import torch.nn as nn
-from typing import Dict, Tuple, Optional
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
-import joblib
-from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -29,9 +30,9 @@ def _model_signing_key() -> bytes:
 
 def _verify_model_integrity(filepath: str) -> None:
     """Verify HMAC-SHA256 signature of a pickle model file before loading."""
-    import os
-    import hmac
     import hashlib
+    import hmac
+    import os
     sig_path = filepath + '.sig'
     if not os.path.exists(sig_path):
         logger.warning(f"No integrity signature found for {filepath} — skipping verification")
@@ -372,9 +373,9 @@ class AnomalyDetectionEngine:
 
     def save_models(self, model_dir: str):
         """Save both models to disk with integrity signatures."""
-        import os
-        import hmac
         import hashlib
+        import hmac
+        import os
         os.makedirs(model_dir, exist_ok=True)
 
         def _save_with_sig(obj, path):
@@ -418,8 +419,8 @@ class AnomalyDetectionEngine:
     @classmethod
     def load_models(cls, model_dir: str, device: str = 'cpu') -> 'AnomalyDetectionEngine':
         """Load trained models from disk with integrity verification."""
-        import os
         import json
+        import os
 
         engine = cls(device=device)
 

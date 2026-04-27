@@ -2,10 +2,10 @@
 Network flow tracking - reassembles TCP streams and tracks bidirectional sessions.
 """
 import logging
-from typing import Dict, List, Optional, Any
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from collections import defaultdict
+from typing import Any, Dict, List, Optional
 
 from .packet_capture import PacketMetadata
 

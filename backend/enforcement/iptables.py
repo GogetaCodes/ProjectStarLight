@@ -39,15 +39,15 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from .base import (
-    Enforcer,
     EnforcementError,
     EnforcementMode,
     EnforcementRequest,
     EnforcementResult,
     EnforcementUnavailableError,
+    Enforcer,
 )
 
 logger = logging.getLogger(__name__)
