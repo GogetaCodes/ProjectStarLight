@@ -25,7 +25,7 @@ ARG VITE_API_BASE
 RUN printf '{"api_base":"%s"}\n' "$VITE_API_BASE" > /app/dist/config.json
 
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.30.0-alpine
 
 COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
