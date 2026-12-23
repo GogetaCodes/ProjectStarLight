@@ -1,22 +1,136 @@
-# AEGIS — AI Firewall
+# AEGIS - AI-Powered Cyber Defense Platform
 
-> A network firewall that watches packets the way an experienced analyst does:
-> by feature, by neighbour, by precedent. Built single-handed over a long stretch
-> of nights and weekends as a DoD SBIR Phase I/II submission.
+> An open-source security project for detecting AI-enabled and autonomous cyber
+> threats, assessing their exploitability, and supporting incident response.
+> AEGIS combines network telemetry, signature detection, machine learning,
+> threat intelligence, explainability, and auditable response workflows.
 
-**Classification:** UNCLASSIFIED // FOR OFFICIAL USE ONLY
-**Technology Readiness Level:** TRL 4–5 (component validation in a lab environment)
+**Project status:** Active research and integration project (TRL 4-5)
+**Technology readiness:** Component validation in a lab environment
 **Provenance:** all code, training pipelines, and audit artefacts in this repository
 were written under SBIR Phase I/II at private expense. No third-party model
 weights are redistributed; LLM weights are pulled at deploy time and verified
 against a signed Ed25519 manifest.
 
-This is not a polished product. It is a working proof that you can put a
-domain-adversarial classifier, an Ed25519 audit chain, a Snort/YARA signature
-engine, and an LLM narrative layer behind a single FastAPI process and have it
-behave defensibly under a red-team review. Every claim below is traceable to a
-file path, a coverage report, or a tool log committed to this repository — if
-it is not in the tree, it is not in the documentation.
+AEGIS is not yet a production firewall. It is a working security platform for
+researchers, defenders, red teamers, detection engineers, incident responders,
+and developers to test how detection, vulnerability assessment, and response
+can be coordinated against AI-assisted attacks. Every claim below is intended
+to remain traceable to code, tests, coverage, or committed validation evidence.
+
+## Open-Source Mission
+
+The goal of AEGIS is to build a defensible, inspectable platform that can:
+
+1. **Detect threats** across network telemetry, behavior, payloads, signatures,
+   threat intelligence, and AI-enabled attacker activity.
+2. **Assess vulnerability and exposure** by correlating detected behavior with
+   assets, services, trust boundaries, weaknesses, and available evidence.
+3. **Support incident response** with explainable findings, durable audit
+   records, response recommendations, operator review, containment workflows,
+   and post-incident learning.
+4. **Provide reproducible security research** through documented datasets,
+   training manifests, test fixtures, detection logic, and measurable results.
+5. **Keep defensive automation accountable** through reviewable decisions,
+   least privilege, fail-safe behavior, and evidence preservation.
+
+AI is a capability available to defenders and attackers alike. AEGIS therefore
+does not assume that an AI label identifies a threat by itself. The security
+objective is to detect malicious intent and activity, determine the affected
+exposure, and give responders evidence-backed options for containment and
+recovery.
+
+### Community Participation
+
+Contributions are welcome in detection engineering, ML security, vulnerability
+analysis, incident response, threat intelligence, packet analysis, frontend
+engineering, documentation, testing, deployment, and reproducible evaluation.
+
+Good first contributions include:
+
+- Detection rules and safe test cases for AI-assisted attack behavior
+- Reproducible incident and PCAP fixtures with sanitized data
+- Vulnerability-to-telemetry mappings and ATT&CK coverage
+- Unit, integration, and adversarial-regression tests
+- Incident-response playbooks and recovery validation
+- False-positive analysis and threshold calibration
+- Documentation that makes a development or lab deployment reproducible
+
+Do not submit credentials, private packets, personally identifiable
+information, production logs, malware payloads, exploit credentials, or data
+that you do not have permission to share. Security-sensitive disclosures
+should be minimized until the private vulnerability-reporting policy is
+published.
+
+## Project TODO
+
+The following TODO list describes the work required to mature AEGIS from a lab
+platform into a serious community security project. Progress should be measured
+by reproducible detection, exposure assessment, and response outcomes rather
+than model novelty alone.
+
+### Detection
+
+- [ ] Define the supported threat and attack-surface taxonomy.
+- [ ] Build a versioned test corpus for AI-assisted reconnaissance, exploitation,
+      evasion, lateral movement, exfiltration, C2, and destructive activity.
+- [ ] Correlate network, endpoint, identity, cloud, application, and model events.
+- [ ] Measure detection rate, precision, recall, false-positive cost, bypass
+      rate, and time-to-detect by attack family.
+- [ ] Add adversarial testing, drift detection, threshold calibration, and
+      rollback criteria for every learned detector.
+- [ ] Expand reproducible Snort/YARA/custom-rule coverage and map detections to
+      ATT&CK and relevant vulnerability classes.
+
+### Vulnerability Assessment
+
+- [ ] Add an asset inventory and ownership model.
+- [ ] Correlate detections with exposed services, software versions, SBOM data,
+      configuration weaknesses, misconfigurations, and known vulnerabilities.
+- [ ] Distinguish exploit attempts, confirmed compromise, reachable exposure,
+      and theoretical risk.
+- [ ] Build exploitability and impact scoring with visible evidence and
+      confidence rather than an opaque single risk score.
+- [ ] Add reachability, attack-path, and blast-radius analysis.
+- [ ] Validate exposure findings and suppress stale or unsupported conclusions.
+
+### Incident Response
+
+- [ ] Persist alerts, evidence, decisions, ownership, and response actions in a
+      durable incident store.
+- [ ] Add triage, assignment, escalation, investigation, containment, recovery,
+      closure, and lessons-learned workflows.
+- [ ] Integrate SIEM/SOAR, ticketing, notification, and evidence-export systems.
+- [ ] Make containment actions idempotent, reversible, approval-aware, and
+      auditable.
+- [ ] Add replayable response playbooks and test them against safe scenarios.
+- [ ] Prove that enforced actions actually stopped or isolated the targeted
+      activity, including failure and rollback behavior.
+
+### Release and Community Readiness
+
+- [ ] Select and publish the repository license.
+- [ ] Add `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, and a support
+      and vulnerability-disclosure policy.
+- [ ] Restore mandatory CI for pushes and pull requests.
+- [ ] Make tests, type checks, SAST, dependency audit, container scan, and
+      reproducible builds release-blocking.
+- [ ] Publish a supported installation path, upgrade path, migration guide,
+      backup/restore procedure, and versioned releases.
+- [ ] Complete a clean-machine Windows/WSL2 and Linux deployment validation.
+- [ ] Complete a 24-hour soak test with evidence for event loss, performance,
+      false positives, and recovery.
+
+### Documentation and Governance
+
+- [ ] Define maintainer roles, contribution review, threat-model updates, and
+      security-release ownership.
+- [ ] Document data handling, privacy boundaries, retention, and deletion.
+- [ ] Separate local research artifacts and SBIR material from release inputs.
+- [ ] Publish a machine-readable software bill of materials and signed release
+      provenance.
+- [ ] Maintain the README with only claims reproducible from the current tree or
+      a linked release artifact.
 
 The threat head is a PyTorch Domain-Adversarial Neural Network
 (Ganin & Lempitsky, 2015) with a multi-kernel MMD penalty (Long et al., 2015)
@@ -583,7 +697,16 @@ for the full algorithm map and the Phase II validated-module plan.
 
 IP assertion (DFARS 252.227-7018): `backend/ml/`, `backend/llm/`, `backend/response/`,
 and `backend/capture/` were developed at private expense under SBIR Phase I/II.
-Open-source component licenses govern their respective wrappers.
+Third-party components remain governed by their respective upstream licenses.
+
+### Licensing Status
+
+AEGIS is being developed for open collaboration, but this repository does not
+yet contain a root project license. Until the maintainers publish an explicit
+license, the presence of this source repository alone does not grant broad
+rights to use, modify, or redistribute the project-owned code. Selecting and
+publishing the license, including an approved policy for model and dataset
+artifacts, is a release-blocking item in the Project TODO.
 
 ---
 
