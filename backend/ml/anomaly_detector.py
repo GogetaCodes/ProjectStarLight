@@ -455,3 +455,11 @@ class AnomalyDetectionEngine:
 
         logger.info(f"Anomaly detection models loaded from {model_dir}")
         return engine
+
+
+# Backwards-compatible alias. The REM-016c cleanliness gate (and any
+# downstream tooling written against the earlier informal name)
+# imports ``AnomalyDetector``; the canonical class is
+# ``AnomalyDetectionEngine``. Keep both bound to avoid breaking the
+# offline data pipeline.
+AnomalyDetector = AnomalyDetectionEngine

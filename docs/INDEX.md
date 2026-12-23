@@ -69,6 +69,9 @@ date, and verification evidence.
 | [docs/sbir/INNOVATION_CLAIMS.md](sbir/INNOVATION_CLAIMS.md) | Documented innovations |
 | [docs/sbir/TECHNICAL_FEASIBILITY.md](sbir/TECHNICAL_FEASIBILITY.md) | Technical-feasibility argument |
 | [docs/sbir/REM016C_INDEX.md](sbir/REM016C_INDEX.md) | **REM-016c hub** — measurement-leakage elimination (3-source + 35-feature schema) |
+| [docs/sbir/REM_002_runbook.md](sbir/REM_002_runbook.md) | **REM-002 operator runbook** — end-to-end live-traffic soak (Phase II sign-off gate) |
+| [docs/sbir/REM_002_test_plan.md](sbir/REM_002_test_plan.md) | REM-002 automated harness assertions + replay procedure |
+| [docs/ml/REM_001e_zero_sample_classes.md](ml/REM_001e_zero_sample_classes.md) | REM-001e — minority-class data acquisition (EXFILTRATION / LATERAL_MOVEMENT / INSIDER_THREAT) |
 
 ## 6 · SSDLC & compliance (`docs/ssdlc/`, `docs/`)
 

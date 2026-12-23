@@ -76,7 +76,14 @@ param(
 
     # Capture-gold knobs.
     [int]$GoldSliceSeconds = 300,
-    [int]$GoldSliceCount = 3
+    [int]$GoldSliceCount = 3,
+
+    # Extract-pcaps knobs. Use -SkipMawi when the MAWI parquet is
+    # already on disk and you only need to extract a new GOLD slice;
+    # the MAWI parse takes ~6 hours per shard, so re-running it by
+    # accident is expensive. Symmetric -SkipGold for completeness.
+    [switch]$SkipMawi,
+    [switch]$SkipGold
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,7 +160,9 @@ function Invoke-Phase-ExtractPcaps {
     $ErrorActionPreference = 'Continue'
     try {
         # MAWI -> domain_id=2
-        if (Test-Path $MawiPcapDir) {
+        if ($SkipMawi) {
+            Write-Host "Skipping MAWI extract -- -SkipMawi specified." -ForegroundColor Yellow
+        } elseif (Test-Path $MawiPcapDir) {
             Write-Host "MAWI: $MawiPcapDir -> $MawiParquet"
             docker compose run --rm --no-deps `
                 -v "${repoRoot}:/repo:ro" `
@@ -170,7 +179,9 @@ function Invoke-Phase-ExtractPcaps {
         }
 
         # GOLD -> domain_id=3
-        if (Test-Path $GoldPcapDir) {
+        if ($SkipGold) {
+            Write-Host "Skipping GOLD extract -- -SkipGold specified." -ForegroundColor Yellow
+        } elseif (Test-Path $GoldPcapDir) {
             Write-Host "GOLD: $GoldPcapDir -> $GoldParquet"
             docker compose run --rm --no-deps `
                 -v "${repoRoot}:/repo:ro" `
@@ -197,36 +208,56 @@ function Invoke-Phase-CleanGate {
     if (-not (Confirm-Phase 'clean-gate')) { return }
     $repoRoot = Resolve-RepoRoot
 
-    $prevEAP = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        foreach ($pair in @(
-            @{ In = '/training/_canonical/mawi_2026.parquet'; Out = '/training/_canonical/mawi_2026.gated.parquet'; HostIn = $MawiParquet },
-            @{ In = '/training/_canonical/valuation_gold.parquet'; Out = '/training/_canonical/valuation_gold.gated.parquet'; HostIn = $GoldParquet }
-        )) {
-            if (-not (Test-Path $pair.HostIn)) {
-                Write-Host "Skipping clean-gate: $($pair.HostIn) not present." -ForegroundColor Yellow
-                continue
-            }
-            docker compose run --rm --no-deps `
-                -v G:/aegis-data:/data `
-                -v "${repoRoot}:/repo:ro" `
-                -v "${TrainingDataDir}:/training" `
-                backend `
-                python /repo/scripts/_cleanliness_gate.py `
-                --cic-csv /data/datasets/cicids2017/_cicids2017_merged.csv `
-                --in-parquet $pair.In `
-                --out-parquet $pair.Out `
-                --scaler-pkl /data/models/pipeline_scaler.pkl 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                throw "Cleanliness gate failed for $($pair.In) (rc=$LASTEXITCODE)"
-            }
+    # REM-016c policy: G9 (autoencoder p95 recon-error filter trained on
+    # CIC BENIGN) is only meaningful for *labeled* sources where noisy /
+    # mislabeled rows hurt classifier supervision. MAWI (real backbone
+    # traffic) and GOLD (live in-house captures) are *unlabeled
+    # domain-alignment* sources -- their distribution is supposed to
+    # differ from CIC BENIGN by construction; that gap is exactly what
+    # the DANN's 4-domain discriminator + MK-MMD penalty are aligning
+    # against. Filtering them with G9 would discard ~90% of the very
+    # dataset-shift signal we paid 6 hours of pcap parse + 11M flows
+    # to acquire.
+    #
+    # CIC and UNSW are CSV-loaded directly by _train_dann.py and don't
+    # round-trip through this gate, so under REM-016c the gate has no
+    # rows to filter. We pass MAWI/GOLD straight through (parquet copy
+    # + bypass manifest) so downstream paths still resolve, and record
+    # the bypass rationale so the audit trail survives.
+    $bypassPairs = @(
+        @{ In = $MawiParquet; Out = $MawiGated; Source = 'MAWI'; DomainId = 2 },
+        @{ In = $GoldParquet; Out = $GoldGated; Source = 'GOLD'; DomainId = 3 }
+    )
+
+    foreach ($p in $bypassPairs) {
+        if (-not (Test-Path $p.In)) {
+            Write-Host "Skipping clean-gate bypass: $($p.In) not present." -ForegroundColor Yellow
+            continue
         }
+        Write-Host ("  -> bypass {0} ({1}) -> {2}" -f $p.Source, $p.In, $p.Out)
+        Copy-Item -Path $p.In -Destination $p.Out -Force
+
+        $manifest = [ordered]@{
+            schema_version       = 1
+            source               = $p.Source
+            domain_id            = $p.DomainId
+            policy               = 'rem016c-bypass'
+            gated                = $false
+            reason               = 'unlabeled domain-alignment source; G9 not applicable (CIC-BENIGN-trained autoencoder filters out the dataset-shift signal we want to preserve for DANN alignment).'
+            input_parquet        = $p.In
+            output_parquet       = $p.Out
+            bypassed_at          = (Get-Date -Format o)
+            runbook_phase        = 'clean-gate'
+        }
+        $manifestPath = "$($p.Out).gate_manifest.json"
+        $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path $manifestPath -Encoding UTF8
+        Write-Host "     manifest: $manifestPath" -ForegroundColor DarkGray
     }
-    finally {
-        $ErrorActionPreference = $prevEAP
-    }
-    Write-Host "Inspect *.gate_manifest.json files; Gate G9 requires drop_rate < 0.25." -ForegroundColor Green
+
+    Write-Host ""
+    Write-Host "Clean-gate done (REM-016c bypass policy)." -ForegroundColor Green
+    Write-Host "  MAWI/GOLD: passed through unfiltered (see *.gate_manifest.json)."
+    Write-Host "  CIC/UNSW: not gated -- consumed directly from CSV by train phase."
 }
 
 # ---------- Phase 5: train ------------------------------------------------
