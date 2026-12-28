@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — ML Validation Report
+# Outside — ML Validation Report
 
 **Classification:** UNCLASSIFIED // FOUO  
 **Prepared for:** SBIR Phase II Technical Review  
@@ -11,7 +11,7 @@
 
 ### 1.1 Ensemble Design Rationale
 
-AEGIS employs a 5-engine ensemble for network threat classification, combining complementary detection paradigms to maximize coverage across the threat landscape:
+Outside employs a 5-engine ensemble for network threat classification, combining complementary detection paradigms to maximize coverage across the threat landscape:
 
 | Engine | Algorithm | Weight | Rationale |
 |--------|-----------|--------|-----------|
@@ -221,7 +221,7 @@ Each prediction includes per-feature SHAP values enabling:
 
 ### 7.1 Critical Technology Areas
 
-| OUSD(R&E) Area | AEGIS Mapping |
+| OUSD(R&E) Area | Outside Mapping |
 |----------------|---------------|
 | **Trusted AI and Autonomy** | Explainable ML ensemble with SHAP, human-in-the-loop review, confidence thresholds preventing autonomous action on uncertain predictions |
 | **Integrated Sensing and Cyber** | Real-time network sensing (packet capture) integrated with ML-driven cyber defense and adaptive response |
@@ -237,10 +237,10 @@ Each prediction includes per-feature SHAP values enabling:
 
 ### 7.3 Innovation Claims vs. Prior Art
 
-1. **Honeypot-integrated adaptive ML classifier** — No existing commercial firewall dynamically routes suspected attackers to honeypots based on ML confidence thresholds. AEGIS uniquely combines classification with deception.
+1. **Honeypot-integrated adaptive ML classifier** — No existing commercial firewall dynamically routes suspected attackers to honeypots based on ML confidence thresholds. Outside uniquely combines classification with deception.
 
-2. **Air-gappable LLM-enhanced inference** — AEGIS supports offline operation with locally-hosted models, enabling deployment in classified/disconnected environments where cloud-based ML services are prohibited.
+2. **Air-gappable LLM-enhanced inference** — Outside supports offline operation with locally-hosted models, enabling deployment in classified/disconnected environments where cloud-based ML services are prohibited.
 
-3. **Ensemble with fail-closed guarantees** — Unlike cloud ML security products, AEGIS guarantees continued protection when ML inference fails by falling back to signature and policy-based rules with a default-deny posture.
+3. **Ensemble with fail-closed guarantees** — Unlike cloud ML security products, Outside guarantees continued protection when ML inference fails by falling back to signature and policy-based rules with a default-deny posture.
 
-4. **Online learning with adversarial robustness** — AEGIS incorporates adversarial input detection (isolation forest on feature vectors) and human-in-the-loop validation, addressing the model poisoning threat that plagues unsupervised online learning systems.
+4. **Online learning with adversarial robustness** — Outside incorporates adversarial input detection (isolation forest on feature vectors) and human-in-the-loop validation, addressing the model poisoning threat that plagues unsupervised online learning systems.

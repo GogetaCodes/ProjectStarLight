@@ -43,7 +43,7 @@ param(
     [int]$DSteps = 3,
     [double]$MmdWeight = 1.0,
 
-    [string]$ModelsRoot = 'G:/aegis-data/models',
+    [string]$ModelsRoot = 'G:/outside-data/models',
     [string]$UnswMount = 'G:/OneDrive_1_4-23-2026/CSV Files'
 )
 
@@ -77,14 +77,14 @@ function Invoke-Phase-Train {
         throw "Missing $scalerPath -- run REM-016 train phase first (it produces the QT scaler)."
     }
 
-    # Docker compose writes harmless dependency-status lines (e.g. "Container aegis-redis Running")
+    # Docker compose writes harmless dependency-status lines (e.g. "Container outside-redis Running")
     # to stderr; under $ErrorActionPreference='Stop' + 2>&1 PowerShell promotes those to terminating
     # NativeCommandErrors. Locally relax the policy and key off $LASTEXITCODE instead.
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
         docker compose run --rm --no-deps `
-            -v G:/aegis-data:/data `
+            -v G:/outside-data:/data `
             -v "${UnswMount}:/unsw-data:ro" `
             -v "${repoRoot}:/repo:ro" `
             backend `
@@ -124,7 +124,7 @@ function Invoke-Phase-Validate {
     $ErrorActionPreference = 'Continue'
     try {
         docker compose run --rm --no-deps `
-            -v G:/aegis-data:/data `
+            -v G:/outside-data:/data `
             -v "${UnswMount}:/unsw-data:ro" `
             -v "${repoRoot}:/repo:ro" `
             backend `

@@ -46,19 +46,19 @@ def _shannon_entropy(data: bytes) -> float:
 
 class MLModelManager:
     """
-    Central manager for all ML models in AI Firewall.
+    Central manager for all ML models in Outside.
     Provides unified inference interface and performance tracking.
     """
 
     def __init__(self, models_dir: Optional[str] = None):
         # Resolve the trained-artifact directory. Production + dev both set
-        # MODEL_CACHE_DIR (see docker-compose.yml: /var/lib/aegis/models,
+        # MODEL_CACHE_DIR (see docker-compose.yml: /var/lib/outside/models,
         # also the default for ml.train_models --output-dir). The legacy
         # hard-coded 'backend/ml/models' fallback caused load failures in
         # containers because artifacts written by the training CLI land at
         # MODEL_CACHE_DIR, not inside the backend source tree.
         if models_dir is None:
-            models_dir = os.environ.get("MODEL_CACHE_DIR", "/var/lib/aegis/models")
+            models_dir = os.environ.get("MODEL_CACHE_DIR", "/var/lib/outside/models")
         self.models_dir = models_dir
         os.makedirs(models_dir, exist_ok=True)
 

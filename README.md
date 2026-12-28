@@ -1,8 +1,8 @@
-# AEGIS - AI-Powered Cyber Defense Platform
+# Outside - AI-Powered Cyber Defense Platform
 
 > An open-source security project for detecting AI-enabled and autonomous cyber
 > threats, assessing their exploitability, and supporting incident response.
-> AEGIS combines network telemetry, signature detection, machine learning,
+> Outside combines network telemetry, signature detection, machine learning,
 > threat intelligence, explainability, and auditable response workflows.
 
 **Project status:** Active research and integration project (TRL 4-5)
@@ -12,7 +12,7 @@ were written under SBIR Phase I/II at private expense. No third-party model
 weights are redistributed; LLM weights are pulled at deploy time and verified
 against a signed Ed25519 manifest.
 
-AEGIS is not yet a production firewall. It is a working security platform for
+Outside is not yet a production firewall. It is a working security platform for
 researchers, defenders, red teamers, detection engineers, incident responders,
 and developers to test how detection, vulnerability assessment, and response
 can be coordinated against AI-assisted attacks. Every claim below is intended
@@ -20,7 +20,7 @@ to remain traceable to code, tests, coverage, or committed validation evidence.
 
 ## Open-Source Mission
 
-The goal of AEGIS is to build a defensible, inspectable platform that can:
+The goal of Outside is to build a defensible, inspectable platform that can:
 
 1. **Detect threats** across network telemetry, behavior, payloads, signatures,
    threat intelligence, and AI-enabled attacker activity.
@@ -34,7 +34,7 @@ The goal of AEGIS is to build a defensible, inspectable platform that can:
 5. **Keep defensive automation accountable** through reviewable decisions,
    least privilege, fail-safe behavior, and evidence preservation.
 
-AI is a capability available to defenders and attackers alike. AEGIS therefore
+AI is a capability available to defenders and attackers alike. Outside therefore
 does not assume that an AI label identifies a threat by itself. The security
 objective is to detect malicious intent and activity, determine the affected
 exposure, and give responders evidence-backed options for containment and
@@ -64,7 +64,7 @@ published.
 
 ## Project TODO
 
-The following TODO list describes the work required to mature AEGIS from a lab
+The following TODO list describes the work required to mature Outside from a lab
 platform into a serious community security project. Progress should be measured
 by reproducible detection, exposure assessment, and response outcomes rather
 than model novelty alone.
@@ -184,7 +184,7 @@ deterministic offline mode, full live mode pending an external dependency).
 | Operator-in-the-loop labelling | operational | `POST /api/v1/ml/training-data` persists to `labeled_flows.jsonl`; absorbed by the next training run with a 1× – 10× trust-tier multiplier |
 | LLM-assisted classification suggestion | operational | `POST /api/v1/ml/classify-suggest` returns label, action, SHAP-grounded narrative, and a draft iptables / Suricata rule |
 | Flow-scoring UI (React) | operational | "Suggest label & rule" button, plain-language 5-tier trust picker, 5-second auto-refresh of ML verdicts |
-| Trained model artefacts on disk (canonical 35-feature schema) | operational | `pipeline_scaler.pkl` (QuantileTransformer) + `threat_classifier_dann.pt` (production) + `threat_classifier.json` (XGBoost fallback) + autoencoder anomaly head, all at `G:/aegis-data/models/` |
+| Trained model artefacts on disk (canonical 35-feature schema) | operational | `pipeline_scaler.pkl` (QuantileTransformer) + `threat_classifier_dann.pt` (production) + `threat_classifier.json` (XGBoost fallback) + autoencoder anomaly head, all at `G:/outside-data/models/` |
 | LLM live mode (Ollama) | fallback | Ollama not running on the dev box; narrative layer falls back to deterministic Jinja templates |
 | End-to-end live-traffic validation | pending | Required for TRL 5 → TRL 6; runbook + automated harness landed under [REM-002](docs/sbir/REM_002_runbook.md), manual soak run pending |
 | Training data for `EXFILTRATION` / `LATERAL_MOVEMENT` / `INSIDER_THREAT` | pending | Two are zero-sample after REM-016c; LATERAL_MOVEMENT carries 130 rows (UNSW Worms after the canonical projection — clears the REM-006 floor of 100 but is operationally too thin). Design hub at [docs/ml/REM_001e_zero_sample_classes.md](docs/ml/REM_001e_zero_sample_classes.md). |
@@ -211,16 +211,16 @@ be reproduced from the repository it is omitted rather than estimated.
 |---|---|---|
 | Backend Python LOC | ~10,400 | `cloc backend/` |
 | Test files | 18 | [tests/unit/](tests/unit/), [tests/integration/](tests/integration/), [tests/sbir/](tests/sbir/) |
-| Tests passing (unit + SBIR) | **348** | Last green run 2026-04-29 in the `aegis-backend` container (1 skipped, 1 deselected) |
+| Tests passing (unit + SBIR) | **348** | Last green run 2026-04-29 in the `outside-backend` container (1 skipped, 1 deselected) |
 | Test line coverage | **32.81%** (2,042 / 6,223 lines) | [coverage.xml](coverage.xml) — generated by [scripts/_run_cov.sh](scripts/_run_cov.sh). The pyproject `--cov-fail-under=80` gate is aspirational; below the target by design until [REM-012](docs/audit/REMEDIATION_LEDGER.md) lands. |
 | Bandit HIGH-severity findings | **0** | [bandit-results.json](bandit-results.json) |
 | Bandit MEDIUM | 5 | Five `B104` (`0.0.0.0` bind) findings in [flow_routes.py](backend/api/flow_routes.py), [config.py](backend/config.py), [worker.py](backend/worker.py); risk-accepted (containers expose only the routes the compose file maps) |
 | Bandit LOW | 53 | Mostly `B311` (non-cryptographic `random` for synthetic-flow demo data) and `B110` (try/except/pass on best-effort cleanup); risk-accepted |
 | Frontend `npm audit --omit=dev` HIGH/CRITICAL | **0** | Last run 2026-04-26 |
-| Trained model artefacts on disk | present (REM-016c, 2026-04-29) | `pipeline_scaler.pkl` (`n_features_in_ = 35`, regenerated 2026-04-28), `threat_classifier_dann.pt` (4-domain DANN — REM-016c production), `threat_classifier_dann_manifest.json` (input_dim=35, three_source=true), `anomaly_detector/` (REM-016b vintage; AE input width unchanged across REM-016c so still loads), `threat_classifier.json` (XGBoost — **stale 46-feature REM-001d artefact**, will be rejected by the schema guard if the DANN ckpt is missing; tracked as REM-016c-fallback), all at `G:/aegis-data/models/` |
+| Trained model artefacts on disk | present (REM-016c, 2026-04-29) | `pipeline_scaler.pkl` (`n_features_in_ = 35`, regenerated 2026-04-28), `threat_classifier_dann.pt` (4-domain DANN — REM-016c production), `threat_classifier_dann_manifest.json` (input_dim=35, three_source=true), `anomaly_detector/` (REM-016b vintage; AE input width unchanged across REM-016c so still loads), `threat_classifier.json` (XGBoost — **stale 46-feature REM-001d artefact**, will be rejected by the schema guard if the DANN ckpt is missing; tracked as REM-016c-fallback), all at `G:/outside-data/models/` |
 | Cross-dataset UNSW held-out accuracy | 0.610 (DANN-REM-016c) vs. 0.594 (DANN-REM-016b) vs. 0.199 (XGBoost) | 3.06× improvement over the XGBoost baseline; REM-016c training log + manifest |
 | Domain-discriminator final accuracy | 0.2532 (4-way; chance = 0.25) | REM-016c near-ideal invariance. REM-016b's 2-way value was 0.6269. Trunk RF macro-AUC G2 still failed at 0.9987 — structurally diagnosed in [REM-016c ledger entry](docs/audit/REMEDIATION_LEDGER.md). |
-| 4-way trunk silhouette (REM-016c G3) | **−0.0053** (GREEN) | All 6 pairwise pairs ≤ 0.10; manifests at `G:/aegis-data/models/_silhouette_rem016c.md` |
+| 4-way trunk silhouette (REM-016c G3) | **−0.0053** (GREEN) | All 6 pairwise pairs ≤ 0.10; manifests at `G:/outside-data/models/_silhouette_rem016c.md` |
 | LLM TTFT P50 / P95 (fallback mode) | 4,091 ms / 4,467 ms | Template path; not comparable to the live-mode SBIR thresholds (400 / 1,200 ms). Live-mode measurement pending REM-002 soak. |
 
 
@@ -348,7 +348,7 @@ See [FINDINGS_LEDGER.md](docs/audit/FINDINGS_LEDGER.md) for per-finding closure 
 | BF | Scope | Commit |
 |----|-------|--------|
 | BF1 | `/healthz` + `/readyz`, GPU-conditional compose, secrets bootstrap | `42eae10` |
-| BF2 | Build-arg API-key purge, audit-log path hardened to `/var/log/aegis/` | `d16d3cd` |
+| BF2 | Build-arg API-key purge, audit-log path hardened to `/var/log/outside/` | `d16d3cd` |
 | BF3 | Canonical `contracts.py` — single source for `THREAT_CLASSES`, labels, features | `8190197` |
 | BF4 | RFC 7807 error envelope; `datetime.utcnow` → timezone-aware (71 Sonar S6903 closed) | `44fc072` |
 | BF5 | Canonical `get_model_manager()` singleton; lifespan eager-loads ML ensemble | `1334940` |
@@ -456,14 +456,14 @@ docker compose exec backend python -m ml.train_models \
   --dataset combined \
   --cic-dir /data/cicids2017 \
   --unsw-dir /data/unsw-nb15 \
-  --output-dir /var/lib/aegis/models
+  --output-dir /var/lib/outside/models
 
 # Host path (Windows drive layout):
 python -m backend.ml.train_models \
   --dataset combined \
-  --cic-dir  "G:/aegis-data/datasets/cicids2017" \
-  --unsw-dir "G:/aegis-data/datasets/unsw-nb15" \
-  --output-dir "G:/aegis-data/models"
+  --cic-dir  "G:/outside-data/datasets/cicids2017" \
+  --unsw-dir "G:/outside-data/datasets/unsw-nb15" \
+  --output-dir "G:/outside-data/models"
 ```
 
 Balanced per-class sample weights + tuned XGBoost hparams (`max_depth=10`,
@@ -481,8 +481,8 @@ See [`_merge_operator_labeled_rows`](backend/ml/training_pipeline.py).
 
 ```powershell
 # Confirm every artifact advertises the canonical 42 features
-docker compose exec backend python -c "import joblib; s=joblib.load('/var/lib/aegis/models/pipeline_scaler.pkl'); print('scaler:', s.n_features_in_)"
-docker compose exec backend python -c "import torch; ck=torch.load('/var/lib/aegis/models/threat_classifier_dann.pt', map_location='cpu'); print('dann input_dim:', ck['config']['input_dim'])"
+docker compose exec backend python -c "import joblib; s=joblib.load('/var/lib/outside/models/pipeline_scaler.pkl'); print('scaler:', s.n_features_in_)"
+docker compose exec backend python -c "import torch; ck=torch.load('/var/lib/outside/models/threat_classifier_dann.pt', map_location='cpu'); print('dann input_dim:', ck['config']['input_dim'])"
 
 # Hot-reload the ensemble, then verify /readyz and that no schema-guard WARN fires
 docker compose restart backend
@@ -543,7 +543,7 @@ the ground truth for the 71 % line-coverage figure quoted above. The same
 selection now runs in CI (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ```bash
-# Inside the aegis-backend container — produces coverage.xml
+# Inside the outside-backend container — produces coverage.xml
 bash scripts/_run_cov.sh
 
 # Host-side equivalent
@@ -582,10 +582,10 @@ ships with the source.
 
 | Script | Purpose | How to run |
 |---|---|---|
-| [scripts/aegis.sh](scripts/aegis.sh) | Zero-to-live wrapper around `docker compose`. Subcommands: `install`, `demo`, `start`, `stop`, `restart`, `down`, `nuke`, `status`, `logs [svc]`, `health`. Set `AEGIS_GPU=1` to layer in `compose.gpu.yml`. | `./scripts/aegis.sh install` |
+| [scripts/outside.sh](scripts/outside.sh) | Zero-to-live wrapper around `docker compose`. Subcommands: `install`, `demo`, `start`, `stop`, `restart`, `down`, `nuke`, `status`, `logs [svc]`, `health`. Set `OUTSIDE_GPU=1` to layer in `compose.gpu.yml`. | `./scripts/outside.sh install` |
 | [scripts/init-secrets.sh](scripts/init-secrets.sh) | POSIX bootstrap. Generates 32-byte hex tokens and Ed25519 PEM signing keys for every secret referenced by `docker-compose.yml`. Idempotent — existing non-empty files are preserved. | `./scripts/init-secrets.sh` |
 | [scripts/init-secrets.ps1](scripts/init-secrets.ps1) | Windows / PowerShell port of the above. Use this on Windows; Git-Bash forks fail with `0xC0000142`. | `powershell -ExecutionPolicy Bypass -File scripts\init-secrets.ps1` |
-| [scripts/pull_model.py](scripts/pull_model.py) | Downloads an LLM weight file, records its SHA-256, and signs the manifest with the Ed25519 `llm_manifest_signing_key`. The signed manifest is what `backend/llm/manifest.py` verifies at boot — no signature, no LLM. | `python scripts/pull_model.py --source <url> --model-name <name> --out-dir /var/lib/aegis/llm --signing-key .secrets/llm_manifest_signing_key` |
+| [scripts/pull_model.py](scripts/pull_model.py) | Downloads an LLM weight file, records its SHA-256, and signs the manifest with the Ed25519 `llm_manifest_signing_key`. The signed manifest is what `backend/llm/manifest.py` verifies at boot — no signature, no LLM. | `python scripts/pull_model.py --source <url> --model-name <name> --out-dir /var/lib/outside/llm --signing-key .secrets/llm_manifest_signing_key` |
 | [scripts/bench_inference.py](scripts/bench_inference.py) | Inference-latency benchmark against `/api/v1/ml/score-flow`. Closes the latency gap called out in [docs/audit/PERFORMANCE_IMPACT_LEDGER.md](docs/audit/PERFORMANCE_IMPACT_LEDGER.md). | `python scripts/bench_inference.py --base http://127.0.0.1:8000 --api-key "$(cat .secrets/api_key)" --n 500` |
 | [scripts/_run_cov.sh](scripts/_run_cov.sh) | The pytest invocation that produces `coverage.xml`. Mirror this in CI rather than re-deriving it. | `bash scripts/_run_cov.sh` |
 
@@ -624,7 +624,7 @@ know what you are reproducing.
 | [scripts/_eval_classifier.py](scripts/_eval_classifier.py) | Reproduces the held-out 20 % test split and prints per-class precision / recall / F1 for the XGBoost classifier. |
 | [scripts/_retrain_classifier.py](scripts/_retrain_classifier.py) | XGBoost-only re-train against the merged corpus. Used when the autoencoder + payload artefacts are still good and only the classifier needs to be refreshed. |
 | [scripts/_train_resume.py](scripts/_train_resume.py) | Resume helper — picks up after the autoencoder and trains only the threat classifier + payload analyser. |
-| [scripts/_train_in_container.py](scripts/_train_in_container.py) | One-shot full-pipeline training driver intended to be `docker exec`-ed into the `aegis-backend` container. Writes a manifest with timing and artefact list. |
+| [scripts/_train_in_container.py](scripts/_train_in_container.py) | One-shot full-pipeline training driver intended to be `docker exec`-ed into the `outside-backend` container. Writes a manifest with timing and artefact list. |
 | [scripts/_validate_unsw.py](scripts/_validate_unsw.py) | Sanity check on the four header-prepended UNSW-NB15 partitions: row count and per-class distribution. Use after running `init-secrets` if a partition looks suspect. |
 | [scripts/_rem014_dryrun.py](scripts/_rem014_dryrun.py) | REM-014 dry-run validator. Loads ten rows from each source, projects through the canonical schema, fits the QuantileTransformer on the merged 20 rows, and reports per-source shape + KS distance of post-transform marginals. Catches schema regressions before the full training run. |
 
@@ -701,7 +701,7 @@ Third-party components remain governed by their respective upstream licenses.
 
 ### Licensing Status
 
-AEGIS is being developed for open collaboration, but this repository does not
+Outside is being developed for open collaboration, but this repository does not
 yet contain a root project license. Until the maintainers publish an explicit
 license, the presence of this source repository alone does not grant broad
 rights to use, modify, or redistribute the project-owned code. Selecting and
@@ -713,7 +713,7 @@ artifacts, is a release-blocking item in the Project TODO.
 ## File Structure
 
 ```
-AI Firewall/
+Outside/
 ├── backend/
 │   ├── api/              # FastAPI route handlers
 │   ├── capture/          # Scapy capture, flow tracker, metadata extractor

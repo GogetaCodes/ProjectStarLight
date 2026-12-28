@@ -163,7 +163,7 @@ class OTXClient:
                     s = requests.Session()
                     s.headers.update({
                         "X-OTX-API-KEY": self.api_key,
-                        "User-Agent": "AI-Firewall/1.0",
+                        "User-Agent": "Outside/1.0",
                         "Accept": "application/json",
                     })
                     self._session = s

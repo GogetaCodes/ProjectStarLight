@@ -1,18 +1,18 @@
 """
 backend/utils/errors.py
 =======================
-Structured error taxonomy for AEGIS.
+Structured error taxonomy for Outside.
 
 Replaces ad-hoc ``{"error": str(e)}`` dictionaries with a typed
-``AegisError`` that carries an ``ErrorCode`` enum and an HTTP
+``OutsideError`` that carries an ``ErrorCode`` enum and an HTTP
 status code. This is the foundation for RFC 7807 Problem+JSON
 responses (wired up in BF5) and the structured audit trail
 (wired up in BF6).
 
 Usage:
-    from utils.errors import AegisError, ErrorCode
+    from utils.errors import OutsideError, ErrorCode
 
-    raise AegisError(
+    raise OutsideError(
         ErrorCode.REDIS_UNAVAILABLE,
         "redis connection refused after 60s backoff",
         status_code=503,
@@ -25,7 +25,7 @@ from typing import Any, Dict, Optional
 
 
 class ErrorCode(str, Enum):
-    """Canonical AEGIS error codes. String-valued so they serialize cleanly."""
+    """Canonical Outside error codes. String-valued so they serialize cleanly."""
 
     REDIS_UNAVAILABLE = "REDIS_UNAVAILABLE"
     DB_UNAVAILABLE = "DB_UNAVAILABLE"
@@ -41,11 +41,11 @@ class ErrorCode(str, Enum):
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
-class AegisError(Exception):
+class OutsideError(Exception):
     """
-    Structured exception for AEGIS subsystems.
+    Structured exception for Outside subsystems.
 
-    Every AegisError carries a machine-readable ``code`` drawn from
+    Every OutsideError carries a machine-readable ``code`` drawn from
     :class:`ErrorCode`, a human-readable ``detail`` string, and an
     HTTP ``status_code`` for translation into API responses.
     """

@@ -3,7 +3,7 @@ backend/llm/manifest.py
 =======================
 Ed25519 signature verification for the LLM weights manifest (BF7).
 
-The LLM weights distributed with AEGIS (e.g. a quantized llama.cpp GGUF,
+The LLM weights distributed with Outside (e.g. a quantized llama.cpp GGUF,
 or an Ollama model tag pinned to a digest) are described by a manifest
 JSON document:
 
@@ -26,7 +26,7 @@ At container start the backend lifespan hook calls
 :func:`verify_manifest_from_env`. The result is attached to
 ``app.state.llm_manifest_verified`` and surfaced via ``/readyz`` so a
 tampered weight bundle keeps the container out of service rotation.
-Unsigned manifests (e.g. dev mode, ``AEGIS_ENV=development``) are
+Unsigned manifests (e.g. dev mode, ``OUTSIDE_ENV=development``) are
 tolerated but tagged as ``verified=False, reason="unsigned"``.
 """
 from __future__ import annotations

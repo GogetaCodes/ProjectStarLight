@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — Secure Coding Standards
+# Outside — Secure Coding Standards
 
 **Stack:** Python 3.11 (Backend), TypeScript/React 18 (Frontend)  
 **Version:** 1.0  

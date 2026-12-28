@@ -29,7 +29,7 @@ from config import settings
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
-logger = logging.getLogger("aegis.ws.flows")
+logger = logging.getLogger("outside.ws.flows")
 
 router = APIRouter(prefix="/api/v1/ws", tags=["websocket"])
 

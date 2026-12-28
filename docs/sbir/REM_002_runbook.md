@@ -157,7 +157,7 @@ docker compose exec backend python -c "import sys, json; xs=json.load(sys.stdin)
 # Pull every audit entry between the bookend hashes and verify the chain.
 docker compose exec backend python -c @"
 from backend.utils.audit_chain import verify_chain
-ok, n_entries, root = verify_chain('/var/log/aegis/audit.jsonl', start_hash='$startHash', end_hash='$endHash')
+ok, n_entries, root = verify_chain('/var/log/outside/audit.jsonl', start_hash='$startHash', end_hash='$endHash')
 print(f'verified={ok}  entries={n_entries}  merkle_root={root}')
 "@
 ```

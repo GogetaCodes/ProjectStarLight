@@ -58,9 +58,9 @@ logger = logging.getLogger(__name__)
 _BLOCK_ACTIONS = {"DROP", "QUARANTINE", "REJECT"}
 _PROTOCOL_TO_NUM = {"tcp": 6, "udp": 17, "icmp": 1}
 
-DEFAULT_CHAIN = "AEGIS_INPUT"
-"""Custom chain inserted into ``INPUT`` — letting AEGIS own its own
-chain means a ``--flush AEGIS_INPUT`` cleanly reverts everything we
+DEFAULT_CHAIN = "OUTSIDE_INPUT"
+"""Custom chain inserted into ``INPUT`` — letting Outside own its own
+chain means a ``--flush OUTSIDE_INPUT`` cleanly reverts everything we
 ever did, without touching operator-managed rules."""
 
 
@@ -137,7 +137,7 @@ class IPTablesEnforcer(Enforcer):
             )
 
     def _ensure_chain(self) -> None:  # pragma: no cover — exercised in integration env
-        """Idempotently create the AEGIS chain inside the filter table."""
+        """Idempotently create the Outside chain inside the filter table."""
         # Implementation note: pyroute2's iptables shim uses the
         # netlink-compat ``IPRoute`` for the basic filter operations; the
         # higher-level ``IPTC`` API would also work but pulls in libxtables.
@@ -151,7 +151,7 @@ class IPTablesEnforcer(Enforcer):
             if self._chain.lower() not in chains:
                 ipt.create_chain(self._chain)
                 logger.info("enforcer_chain_created chain=%s", self._chain)
-            # Make sure INPUT jumps into AEGIS_INPUT first.
+            # Make sure INPUT jumps into OUTSIDE_INPUT first.
             ipt.append_rule("INPUT", {"target": self._chain})
         finally:
             ipt.close()
@@ -281,7 +281,7 @@ class IPTablesEnforcer(Enforcer):
                 "protocol": _PROTOCOL_TO_NUM[request.protocol.lower()],
                 "dport": request.dst_port,
                 "target": "DROP",
-                "comment": f"AEGIS:{request.flow_key}:{request.source}",
+                "comment": f"Outside:{request.flow_key}:{request.source}",
             }
             ipt.append_rule(self._chain, spec)
             return spec  # used as handle for symmetric remove

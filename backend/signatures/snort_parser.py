@@ -10,7 +10,7 @@ msg, protocol, src_ip, src_port, direction, dst_ip, dst_port, severity,
 options, raw_rule, enabled).
 
 The parser is intentionally narrow — it understands the subset of Snort syntax
-that AEGIS evaluates today. It handles:
+that Outside evaluates today. It handles:
 
 * Header tokens (action, protocol, src/dst ip+port, direction).
 * Quoted ``msg`` values, including escaped quotes.
@@ -95,7 +95,7 @@ def _strip_quotes(value: str) -> str:
 
 
 def _derive_severity(options: Dict[str, object]) -> str:
-    """Map classtype or metadata:severity to AEGIS severity bucket."""
+    """Map classtype or metadata:severity to Outside severity bucket."""
     # Explicit metadata:severity wins.
     metadata = options.get("metadata")
     if isinstance(metadata, str):

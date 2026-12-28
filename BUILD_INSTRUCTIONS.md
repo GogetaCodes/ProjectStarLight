@@ -1,4 +1,4 @@
-# AI Firewall (Aegis) — Build & Deployment Guide
+# Outside (Outside) — Build & Deployment Guide
 
 **Current Status:** Code-complete, security-hardened. ML models not trained. LLM integration in fallback mode.
 **TRL:** 4–5. See [README.md](README.md) for the honest state assessment and the training steps required before the system can make threat decisions.
@@ -22,7 +22,7 @@ notes here, the hardening notes win.
 | Frontend health     | `GET /` on :3000                                   | `GET /healthz` on :8080 inside container (host port 3000 via compose mapping).                           |
 | Backend health      | `GET /health` (legacy)                             | `GET /healthz` (liveness, no auth) + `GET /readyz` (ML + manifest + DB ready).                           |
 | API authentication  | Single `API_KEY` env var                           | `API_KEYS` JSON (per-principal) + Redis-backed sliding-window rate limiter; legacy `API_KEY` still works. |
-| Audit log path      | `/tmp/audit.log`                                   | `/var/log/aegis/audit.log`; every event now carries `prev_hash` + `entry_hash` + Ed25519 Merkle root.    |
+| Audit log path      | `/tmp/audit.log`                                   | `/var/log/outside/audit.log`; every event now carries `prev_hash` + `entry_hash` + Ed25519 Merkle root.    |
 | LLM weights         | Pulled ad hoc                                      | `scripts/pull_model.py` signs a manifest; backend verifies with Ed25519 at lifespan start.               |
 | Default secrets     | Hard-coded in `.env.example`                       | **`scripts/init-secrets.sh`** generates DB / signing keys / API keys and emits a `.env` + `secrets/`.    |
 | CI supply chain     | Not defined                                        | SPDX + CycloneDX SBOMs via syft, cosign keyless sign (OIDC), SLSA v1 provenance attestation.             |
@@ -65,7 +65,7 @@ curl -I http://localhost:3000/healthz     # frontend nginx → 200 "ok"
 curl -sI http://localhost:3000/ | grep -iE 'content-security|strict-transport|x-frame|x-content|referrer|permissions|coop|corp'
 
 # Verify the production bundle contains zero REACT_APP_* strings (gate 18)
-docker run --rm aegis-frontend sh -c \
+docker run --rm outside-frontend sh -c \
   "grep -rE 'REACT_APP_|process\\.env\\.REACT_APP' /usr/share/nginx/html || echo CLEAN"
 # Expect: CLEAN
 ```
@@ -77,11 +77,11 @@ ships everywhere. To point the dashboard at a non-default backend:
 
 ```bash
 # Override /config.json at deploy time (bind-mount, no rebuild)
-echo '{"api_base":"https://api.example.mil/api/v1"}' > /srv/aegis/config.json
-docker run -d --name aegis-frontend \
+echo '{"api_base":"https://api.example.mil/api/v1"}' > /srv/outside/config.json
+docker run -d --name outside-frontend \
   -p 3000:8080 \
-  -v /srv/aegis/config.json:/usr/share/nginx/html/config.json:ro \
-  aegis-frontend:latest
+  -v /srv/outside/config.json:/usr/share/nginx/html/config.json:ro \
+  outside-frontend:latest
 ```
 
 The operator enters the API key via the Settings page — it is stored in
@@ -92,31 +92,31 @@ The operator enters the API key via the Settings page — it is stored in
 The 5-engine ensemble is trained offline against the CICIDS2017 corpus and the
 resulting artifacts (`anomaly_detector.joblib`, `threat_classifier.joblib`,
 `payload_analyzer.pt`, scalers, class index, model manifest) are written to the
-`model_cache` named volume mounted at `/var/lib/aegis/models`. The backend
+`model_cache` named volume mounted at `/var/lib/outside/models`. The backend
 lifespan handler eager-loads them and fail-closes `/readyz` if any artifact or
 the Ed25519 manifest signature is missing/invalid.
 
 ```bash
 # 1. Stage the eight CICIDS2017 CSVs into the backend container
 #    (source: https://www.unb.ca/cic/datasets/ids-2017.html — MachineLearningCVE/)
-docker cp MachineLearningCVE/. aegis-backend:/tmp/cicids/
+docker cp MachineLearningCVE/. outside-backend:/tmp/cicids/
 
 # 2. Merge + class-balance (caps BENIGN at 25k, keeps all attack rows)
-docker exec aegis-backend python /app/_merge_cicids.py
-# → writes /var/lib/aegis/models/_cicids2017_merged.csv
+docker exec outside-backend python /app/_merge_cicids.py
+# → writes /var/lib/outside/models/_cicids2017_merged.csv
 
 # 3. Train the ensemble (Isolation Forest + Autoencoder + XGBoost + CNN-BiLSTM)
-docker exec aegis-backend python -m ml.train_models \
+docker exec outside-backend python -m ml.train_models \
     --data-dir /tmp/cicids \
-    --output-dir /var/lib/aegis/models \
+    --output-dir /var/lib/outside/models \
     --max-rows 60000
 
 # 4. Evaluate (confusion matrix, per-class P/R/F1, ROC-AUC)
-docker exec aegis-backend python /app/_eval_classifier.py
+docker exec outside-backend python /app/_eval_classifier.py
 
 # 5. Sign the model manifest and restart so lifespan picks up new weights
-docker exec aegis-backend python -m backend.llm.manifest --sign \
-    /var/lib/aegis/models/model_manifest.json \
+docker exec outside-backend python -m backend.llm.manifest --sign \
+    /var/lib/outside/models/model_manifest.json \
     --key /run/secrets/llm_manifest_signing_key
 docker compose restart backend
 curl http://localhost:8000/readyz   # expect {"status":"ready", ...}
@@ -130,15 +130,15 @@ and `LOG_LEVEL` environment variables are honoured for constrained dev hosts.
 
 ```bash
 # SBOMs emitted by CI, but can be regenerated locally:
-syft docker:aegis-backend   -o spdx-json > backend.sbom.spdx.json
-syft docker:aegis-frontend  -o cyclonedx-json > frontend.sbom.cdx.json
+syft docker:outside-backend   -o spdx-json > backend.sbom.spdx.json
+syft docker:outside-frontend  -o cyclonedx-json > frontend.sbom.cdx.json
 
 # Verify the LLM manifest Ed25519 signature (same check the backend runs on startup)
 python -m backend.llm.manifest --verify secrets/llm_manifest.json \
        --pubkey secrets/llm_manifest_signing_key.pub
 
 # Verify an audit chain segment (tamper detection)
-python -m backend.utils.audit_chain --verify /var/log/aegis/audit.log
+python -m backend.utils.audit_chain --verify /var/log/outside/audit.log
 ```
 
 ### Python / Node prerequisites for local development
@@ -196,7 +196,7 @@ docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu22.04 nvidia-smi
 
 ## Building on Windows with WSL
 
-The AI Firewall stack requires Linux kernel features (raw sockets, eBPF, `libpcap`) that are not natively available on Windows. The recommended approach is **WSL2 (Windows Subsystem for Linux 2)** combined with **Docker Desktop** configured to use the WSL2 backend.
+The Outside stack requires Linux kernel features (raw sockets, eBPF, `libpcap`) that are not natively available on Windows. The recommended approach is **WSL2 (Windows Subsystem for Linux 2)** combined with **Docker Desktop** configured to use the WSL2 backend.
 
 ### Prerequisites
 
@@ -300,15 +300,15 @@ All subsequent build steps run **inside the WSL terminal**, not in PowerShell.
 # Inside Ubuntu-22.04 WSL terminal
 # Clone into the Linux filesystem (NOT /mnt/c/) for best performance
 cd ~
-git clone <repo-url> ai-firewall
-cd ai-firewall
+git clone <repo-url> outside
+cd outside
 
 # Copy and edit environment file
 cp .env.example .env
 nano .env
 ```
 
-> **Performance warning:** Do not clone into `/mnt/c/` (Windows filesystem). WSL2 I/O across the 9P filesystem boundary is slow and can cause Docker bind-mount issues. Use the native Linux filesystem (e.g., `~/ai-firewall`).
+> **Performance warning:** Do not clone into `/mnt/c/` (Windows filesystem). WSL2 I/O across the 9P filesystem boundary is slow and can cause Docker bind-mount issues. Use the native Linux filesystem (e.g., `~/outside`).
 
 ---
 
@@ -374,8 +374,8 @@ maps host `127.0.0.1:3000 → container 8080`).
 ```bash
 # Clone repository
 cd ~/workspace
-git clone <repo-url> ai-firewall
-cd ai-firewall
+git clone <repo-url> outside
+cd outside
 
 # Create environment file
 cp .env.example .env
@@ -447,12 +447,12 @@ ifconfig
 docker-compose build --progress=plain
 
 # Verify images were created
-docker images | grep ai-firewall
+docker images | grep outside
 
 # Expected outputs:
-# ai-firewall-backend:latest
-# ai-firewall-capture:latest
-# ai-firewall-frontend:latest
+# outside-backend:latest
+# outside-capture:latest
+# outside-frontend:latest
 ```
 
 #### Build Troubleshooting
@@ -477,7 +477,7 @@ sudo systemctl restart docker
 ```bash
 # Solution: Ensure libpcap-dev in base image
 # This is handled in Dockerfile.capture, but verify:
-docker build -f Dockerfile.capture -t ai-firewall-capture . --progress=plain
+docker build -f Dockerfile.capture -t outside-capture . --progress=plain
 ```
 
 **Issue:** Frontend build fails
@@ -485,7 +485,7 @@ docker build -f Dockerfile.capture -t ai-firewall-capture . --progress=plain
 # Phase 2 (BF8): frontend is Vite 5 on Node 20. `npm run build` invokes
 # `tsc --noEmit && vite build`. A failed type-check stops the build before
 # Vite runs. Validate in one shot via Docker (no local Node needed):
-docker build -t aegis-frontend:test ./frontend
+docker build -t outside-frontend:test ./frontend
 
 # Or locally with Node 20+:
 cd frontend && npm ci && npm run build
@@ -643,7 +643,7 @@ curl http://localhost:3000/
 # Expect: 200 OK with HTML content
 
 # 4. Database connectivity
-docker-compose exec postgres psql -U firewall_user -d aifirewall -c "SELECT 1;"
+docker-compose exec postgres psql -U outside -d outside -c "SELECT 1;"
 # Expect: Output "1" (successful query)
 
 # 5. Redis connectivity
@@ -734,7 +734,7 @@ jq '.total_packets' baseline.json after.json  # Should show increase
 ```bash
 docker-compose up -d
 # Monitor real-time:
-watch -n 1 'docker stats ai-firewall-backend'
+watch -n 1 'docker stats outside-backend'
 ```
 
 ### Linux VM (XenServer, KVM, Hyper-V)
@@ -749,7 +749,7 @@ virt-install ... --graphics none --serial pty input=pty output=pty
 # Inside VM:
 # - Install Ubuntu 22.04 minimal
 # - Install Docker
-# - Clone ai-firewall repo
+# - Clone outside repo
 # - Follow build steps above
 ```
 

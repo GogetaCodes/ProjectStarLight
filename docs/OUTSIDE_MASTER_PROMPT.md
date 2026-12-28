@@ -1,10 +1,10 @@
-# AI FIREWALL — MASTER BUILD PROMPT
+# OUTSIDE — MASTER BUILD PROMPT
 ## DoD Technology Program — Proof of Concept
 ### UNCLASSIFIED // FOR OFFICIAL USE ONLY
 **Version 2.0 — Corrected & Reconciled | Kiroba Systems | SBIR Phase I (hardening) → Phase II (training + validation)**
 
 > **Status banner (April 2026):** This document is the *design specification* for
-> the AI Firewall build. It describes the target architecture and engineering
+> the Outside build. It describes the target architecture and engineering
 > requirements. For the actual current state of the codebase, see [README.md](README.md).
 > Briefly: code is complete and hardened; ML models are not yet trained; LLM
 > integration is fallback-only; TRL is 4–5, not 6.
@@ -13,7 +13,7 @@
 
 ## RECONCILIATION NOTICE
 
-This is the corrected version of the Master Build Prompt. Five structural conflicts between the original prompt and the AEGIS Firewall analysis (Batches 1–7) have been resolved. Two DoD-required additions have been incorporated. All corrections are marked inline.
+This is the corrected version of the Master Build Prompt. Five structural conflicts between the original prompt and the Outside analysis (Batches 1–7) have been resolved. Two DoD-required additions have been incorporated. All corrections are marked inline.
 
 ### Five Conflicts Resolved
 
@@ -175,7 +175,7 @@ Build real, trainable ML models — not placeholders.
 | Foundation-sec-8B (Cisco) | 10 GB | Q5_K_M | Security-domain production |
 | Llama-3.1-8B-Instruct | 12 GB | Q8_0 | High-fidelity GPU |
 
-- **Model served via Ollama container** on `firewall-net` only — no external network access from the LLM service
+- **Model served via Ollama container** on `outside-net` only — no external network access from the LLM service
 - **Model auto-pulled** on first container start; stored in named Docker volume `llm_models` for persistence
 - **Input:** Structured metadata ONLY — ML model outputs, signature match rule IDs, flow statistics, historical patterns. **NEVER** raw packet content, DNS names, HTTP headers, or User-Agent strings (prompt injection prevention)
 - **Output:** Severity assessment with reasoning, recommended response actions, MITRE ATT&CK technique mapping, plain-English explanation
@@ -331,14 +331,14 @@ Build real, trainable ML models — not placeholders.
 
 ```yaml
 # docker-compose.yml — base, no GPU dependency
-name: ai-firewall
+name: outside
 
 services:
   backend:
     build: { context: ., dockerfile: Dockerfile.backend }
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
-    networks: [firewall-net, frontend-net]
+    networks: [outside-net, frontend-net]
     secrets: [db_password, redis_password, api_key, influx_token]
     environment:
       DB_PASSWORD_FILE: /run/secrets/db_password
@@ -357,13 +357,13 @@ services:
     depends_on:
       backend: { condition: service_healthy }
       redis: { condition: service_healthy }
-    networks: [firewall-net]
+    networks: [outside-net]
     secrets: [redis_password]
 
   llm-service:
     image: ghcr.io/ggml-org/llama.cpp:server
     restart: unless-stopped
-    networks: [firewall-net]           # isolated — no external network access
+    networks: [outside-net]           # isolated — no external network access
     volumes: [llm_models:/models]
     environment:
       LLAMA_ARG_N_GPU_LAYERS: "0"      # CPU default; overridden in compose.gpu.yml
@@ -381,7 +381,7 @@ services:
     security_opt: [no-new-privileges:true]
     # NO privileged: true
     # NO network_mode: host — breaks Docker Desktop on Mac/Windows
-    networks: [capture-net, firewall-net]
+    networks: [capture-net, outside-net]
 
   frontend:
     build: { context: ./frontend, dockerfile: ../Dockerfile.frontend }
@@ -398,10 +398,10 @@ services:
   postgres:
     image: postgres:15-alpine
     restart: unless-stopped
-    networks: [firewall-net]
+    networks: [outside-net]
     secrets: [db_password]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aegis}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-outside}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -409,7 +409,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    networks: [firewall-net]
+    networks: [outside-net]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
@@ -419,7 +419,7 @@ services:
   influxdb:
     image: influxdb:2.7-alpine
     restart: unless-stopped
-    networks: [firewall-net]
+    networks: [outside-net]
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:8086/health | grep -q pass"]
       interval: 10s
@@ -436,7 +436,7 @@ volumes:
 
 networks:
   capture-net: { driver: bridge }
-  firewall-net: { driver: bridge, internal: true }
+  outside-net: { driver: bridge, internal: true }
   frontend-net: { driver: bridge }
 
 secrets:
@@ -499,7 +499,7 @@ services:
 6. **Zero Trust Architecture:** Assume breach; authenticate and authorize every request; per-principal API keys; session cookie auth for UI; CORS allowlist only — no wildcard.
 7. **Supply Chain Security:** Pin all dependencies with hashes; generate SPDX 2.3 + CycloneDX 1.5 SBOMs; cosign keyless image signing; SLSA v1 provenance attestation.
 8. **Code Signing:** All builds reproducible and signable. LLM weight manifest Ed25519-signed using `llm_manifest_signing_key` — a **separate** Docker secret from `audit_signing_key`. Different trust domains require different keys.
-9. **Audit Logging:** Every security-relevant action logged per AU-2, AU-3, AU-12. Hash-chained append-only log with hourly Merkle root signed with `audit_signing_key`. Dual-write to Postgres `audit_events` table. Stored in named Docker volume at `/var/log/ai-firewall/audit.log` — **NOT `/tmp`**. Query params scrubbed of secrets before write.
+9. **Audit Logging:** Every security-relevant action logged per AU-2, AU-3, AU-12. Hash-chained append-only log with hourly Merkle root signed with `audit_signing_key`. Dual-write to Postgres `audit_events` table. Stored in named Docker volume at `/var/log/outside/audit.log` — **NOT `/tmp`**. Query params scrubbed of secrets before write.
 10. **FIPS 140-2/3:** Phase I = FIPS-approved algorithms. Phase II = validated module. See FIX 3 above.
 11. **Least Privilege:** All containers run as non-root. `cap_add: [NET_ADMIN, NET_RAW]` only for capture service — `privileged: true` is prohibited everywhere.
 12. **Input Validation:** All external inputs validated and sanitized per SI-10. RFC 7807 Problem+JSON error responses. No raw packet content to LLM.
@@ -512,7 +512,7 @@ services:
 > **Changes from original:** `worker.py` added (CRITICAL — Redis Streams consumer), `contracts.py` added (canonical ML taxonomy), `compose.gpu.yml` added (GPU override pattern), `scripts/` directory added, `FINDINGS_LEDGER.md` added, `custom_rules/rule_language.py` renamed to `rule_schema.py` (YAML schema, no DSL parser), `utils/fips_crypto.py` renamed to `utils/crypto.py`.
 
 ```
-ai-firewall/
+outside/
 ├── docker-compose.yml            # Base compose — CPU-safe, OS-agnostic, all platforms
 ├── compose.gpu.yml               # GPU override — merged with base on GPU hosts only
 ├── Dockerfile.backend
@@ -526,8 +526,8 @@ ai-firewall/
 ├── project.yml                   # Serena project config (language: python)
 │
 ├── scripts/
-│   ├── aegis.sh                  # install | demo | smoke | teardown | purge (POSIX)
-│   ├── aegis.ps1                 # Windows PowerShell equivalent
+│   ├── outside.sh                  # install | demo | smoke | teardown | purge (POSIX)
+│   ├── outside.ps1                 # Windows PowerShell equivalent
 │   ├── init-secrets.sh           # Generate all 6 Docker secrets
 │   ├── fetch_training_data.sh    # CICIDS2017 offline path documentation
 │   ├── pull_model.py             # LLM model pull + SHA-256 + Ed25519 manifest signing
@@ -617,9 +617,9 @@ ai-firewall/
 │   │   └── port_services.yaml    # UTF-8 encoded
 │   │
 │   └── utils/
-│       ├── audit_logging.py      # Hash-chained; /var/log/ai-firewall/; dual-write to Postgres
+│       ├── audit_logging.py      # Hash-chained; /var/log/outside/; dual-write to Postgres
 │       ├── crypto.py             # FIPS-approved algorithms (renamed from fips_crypto.py)
-│       ├── errors.py             # AegisError + ErrorCode enum; RFC 7807 Problem+JSON helpers
+│       ├── errors.py             # OutsideError + ErrorCode enum; RFC 7807 Problem+JSON helpers
 │       ├── validators.py         # Input validation (NIST SI-10)
 │       ├── gpu_manager.py        # GPU device detection, enumeration, initialization
 │       ├── gpu_monitor.py        # GPU utilization & health monitoring
@@ -725,7 +725,7 @@ All security requirements met for this phase.
 3. Packet capture engine with full OSI Layer 1–7 protocol decoding
 4. Traffic flow reconstruction and metadata extraction pipeline
 5. Backend API skeleton: lifespan startup, `/healthz` (liveness), `/readyz` (checks DB + Redis + `models_loaded`), auth, audit logging, GPU status endpoints
-6. **`backend/worker.py` skeleton:** Redis Streams consumer infinite loop, exponential backoff reconnect (max 60s + jitter), structured `AegisError` taxonomy — service must start and loop without crashing even with empty stream
+6. **`backend/worker.py` skeleton:** Redis Streams consumer infinite loop, exponential backoff reconnect (max 60s + jitter), structured `OutsideError` taxonomy — service must start and loop without crashing even with empty stream
 7. **`backend/ml/contracts.py`:** Full implementation with `FEATURE_SCHEMA_V1` (78 CICIDS features), `OTX_FEATURE_NAMES` (8), `CANONICAL_FEATURE_SCHEMA` (86 total), `THREAT_CLASSES`, `SEVERITY_MAP`, `MITRE_MAP`, and compile-time assertions
 8. **`scripts/init-secrets.sh`:** Generate all 6 Docker secrets: `db_password`, `redis_password`, `api_key`, `influx_token`, `audit_signing_key`, `llm_manifest_signing_key` (two separate keys — different trust domains)
 
@@ -812,7 +812,7 @@ All security requirements met for this phase.
 
 ---
 
-## CI PIPELINE (.github/workflows/aegis-ci.yml)
+## CI PIPELINE (.github/workflows/outside-ci.yml)
 
 18 gate tests across 7 CI jobs. All must be green before `release-gate` runs.
 
@@ -837,9 +837,9 @@ Three scenarios for the DARPA/DoD Phase II review. Present in this order.
 Fresh machine, no pre-existing data. Timed to first alert. Target: under 10 minutes from `compose up` to first ML classification visible in UI.
 
 ```bash
-git clone <repo> && cd aegis-firewall
-./scripts/aegis.sh install   # detects GPU profile; seeds all 6 secrets
-./scripts/aegis.sh demo      # compose up; waits for models_loaded=true
+git clone <repo> && cd outside
+./scripts/outside.sh install   # detects GPU profile; seeds all 6 secrets
+./scripts/outside.sh demo      # compose up; waits for models_loaded=true
 # Open http://localhost:3000 — dashboard live, traffic flowing
 ```
 
@@ -894,7 +894,7 @@ docker compose start redis
 | 12 | LLM: weights manifest Ed25519 signature verifies at container start | BF7 |
 | 13 | Response: auto-block fires only when `confidence >= threshold` AND signature match | BF5 |
 | 14 | Audit: hash chain verifies; Merkle root Ed25519 sig verifies | BF6 |
-| 15 | Audit: `/var/log/ai-firewall/audit.log` survives container restart | BF2 |
+| 15 | Audit: `/var/log/outside/audit.log` survives container restart | BF2 |
 | 16 | Auth: per-principal API keys; rate limit Redis-backed; CORS allowlisted | BF6 |
 | 17 | FIPS: documented as Phase I FIPS-approved algorithms; no false validated claim | BF6 |
 | 18 | Frontend: no `REACT_APP_*` secret strings in build artifacts | BF8 |
@@ -943,5 +943,5 @@ docker compose start redis
 
 ---
 
-**AEGIS Firewall — Master Build Prompt v2.0 | Kiroba Systems | SBIR Phase II**
+**Outside — Master Build Prompt v2.0 | Kiroba Systems | SBIR Phase II**
 **UNCLASSIFIED // FOR OFFICIAL USE ONLY**

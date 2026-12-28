@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — STRIDE Threat Model
+# Outside — STRIDE Threat Model
 
 **Document Version:** 1.0  
 **Classification:** UNCLASSIFIED // FOUO  
@@ -9,7 +9,7 @@
 
 ## 1. System Overview
 
-AEGIS is an AI-powered network firewall appliance that combines machine learning classification, behavioral analysis, signature-based detection, and adaptive honeypot routing to provide autonomous network threat defense.
+Outside is an AI-powered network firewall appliance that combines machine learning classification, behavioral analysis, signature-based detection, and adaptive honeypot routing to provide autonomous network threat defense.
 
 ### 1.1 Assets
 | Asset | Sensitivity | Location |

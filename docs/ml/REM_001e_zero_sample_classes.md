@@ -17,7 +17,7 @@ either track without re-arguing the approach.
 ## 1 · Plain-language summary
 
 REM-016c's training manifest at
-`G:/aegis-data/models/threat_classifier_dann_manifest.json` records the
+`G:/outside-data/models/threat_classifier_dann_manifest.json` records the
 following per-class support across the 6,006,434-row 4-domain training
 frame:
 
@@ -137,7 +137,7 @@ for a clean run that produces ≥ 500 rows per class.
 
 **Approach:**
 1. Stand up two-host isolated lab (attacker VM + victim VM, host-only
-   network with the AEGIS capture container observing).
+   network with the Outside capture container observing).
 2. For each class, run a scripted scenario for ≥ 30 min:
    - **EXFILTRATION:** attacker stages a 100 MB synthetic dataset on the
      victim, then exfiltrates via (a) DNS-over-HTTPS tunnel with iodine,

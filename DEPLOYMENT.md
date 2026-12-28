@@ -1,4 +1,4 @@
-# AI Firewall - Deployment & Testing Guide
+# Outside - Deployment & Testing Guide
 
 > **Status (April 2026):** This guide covers bringing up the code stack. The
 > system will run but will not make real threat decisions until the ML training
@@ -42,9 +42,9 @@ docker run --rm --gpus all nvidia/cuda:12.6.3-runtime-ubuntu22.04 nvidia-smi
 # 3. Verify Docker Compose
 docker-compose --version
 
-# 4. Clone AI Firewall repository
-git clone <repo-url> ~/ai-firewall
-cd ~/ai-firewall
+# 4. Clone Outside repository
+git clone <repo-url> ~/outside
+cd ~/outside
 ```
 
 ## Deployment Steps
@@ -102,12 +102,12 @@ docker-compose ps
 
 # Expected output:
 # NAME                  STATUS
-# ai-firewall-postgres  Up (healthy)
-# ai-firewall-influxdb  Up (healthy)
-# ai-firewall-redis     Up (healthy)
-# ai-firewall-capture   Up
-# ai-firewall-backend   Up
-# ai-firewall-frontend  Up
+# outside-postgres  Up (healthy)
+# outside-influxdb  Up (healthy)
+# outside-redis     Up (healthy)
+# outside-capture   Up
+# outside-backend   Up
+# outside-frontend  Up
 ```
 
 ### Step 4: Verify Health
@@ -273,7 +273,7 @@ nvidia-smi
 # While packet capture is running:
 
 # 1. Monitor CPU usage
-docker stats ai-firewall-capture
+docker stats outside-capture
 
 # 2. Monitor GPU usage
 docker-compose exec backend nvidia-smi -l 1
@@ -364,7 +364,7 @@ docker-compose down
 docker-compose down -v
 
 # Remove images (rebuilds on next `docker-compose up`)
-docker rmi ai-firewall-backend ai-firewall-capture ai-firewall-frontend
+docker rmi outside-backend outside-capture outside-frontend
 ```
 
 ## Next Steps → Phase 2
@@ -409,7 +409,7 @@ docker-compose restart backend
 
 ```bash
 # Export all logs to file
-docker-compose logs > ai-firewall-logs-$(date +%Y%m%d).txt
+docker-compose logs > outside-logs-$(date +%Y%m%d).txt
 
 # Export audit log only
 docker-compose exec backend cat logs/audit.log > audit-$(date +%Y%m%d).jsonl

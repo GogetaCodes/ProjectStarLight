@@ -9,7 +9,7 @@
 
 ## 1. Manifest summary
 
-Source: `G:/aegis-data/models/training_manifest.json`
+Source: `G:/outside-data/models/training_manifest.json`
 
 | Field | Value |
 |---|---|
@@ -36,7 +36,7 @@ Measured widths of the 2026-04-23 artifacts:
 
 ```text
 $ docker compose run --rm --no-deps -T \
-    -v G:/aegis-data/models:/var/lib/aegis/models backend \
+    -v G:/outside-data/models:/var/lib/outside/models backend \
     python -c "import joblib; ...; print(s.n_features_in_)"
 
 scaler.n_features_in_:        196
@@ -49,7 +49,7 @@ The eval helper `scripts/_eval_classifier.py` aborts with the same finding when 
 ```text
 INFO   Raw shape: (2827876, 79)
 INFO   After cleaning: 2827876 rows × 78 features
-INFO Loading scaler from /var/lib/aegis/models/pipeline_scaler.pkl ...
+INFO Loading scaler from /var/lib/outside/models/pipeline_scaler.pkl ...
 ERROR Feature count mismatch: CSV has 78, scaler expects 196
 ```
 
@@ -76,9 +76,9 @@ WARNING Threat classifier disabled: booster expects 196 features but ...
 
 **REM-001 must move from Option A → Option B (re-train against canonical schema).** Specifically:
 
-1. Run `python -m ml.train_models --dataset cicids2017 --cic-dir "G:/aegis-data/datasets/cicids2017" --output-dir "G:/aegis-data/models"` inside the `backend` container. This invokes `_cicids_to_canonical()` so the scaler/booster are fitted on a 46-wide matrix.
+1. Run `python -m ml.train_models --dataset cicids2017 --cic-dir "G:/outside-data/datasets/cicids2017" --output-dir "G:/outside-data/models"` inside the `backend` container. This invokes `_cicids_to_canonical()` so the scaler/booster are fitted on a 46-wide matrix.
 2. The training pipeline now writes `threat_classifier_manifest.json` (REM-006), so the minority-class guard is active on the new artifacts automatically.
 3. Re-run this validator. With 46-wide artifacts the eval script will produce per-class P/R/F1 and the schema guard will report `models_loaded=true`.
 4. Acceptance criterion is unchanged from REM-001: `macro-F1 ≥ 0.85` on the held-out 20% test split, `n_features_in_ == 46` on every loaded artifact, `/readyz` returns 200.
 
-The 2026-04-23 artifacts should be archived under `G:/aegis-data/models/_archive/2026-04-23/` rather than deleted, so the operator has provenance for the schema-drift incident.
+The 2026-04-23 artifacts should be archived under `G:/outside-data/models/_archive/2026-04-23/` rather than deleted, so the operator has provenance for the schema-drift incident.

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# BF8: AEGIS frontend. Stage 1 builds with Vite 5. Stage 2 serves on
+# BF8: Outside frontend. Stage 1 builds with Vite 5. Stage 2 serves on
 # :8080 via nginxinc/nginx-unprivileged (non-root). The API base URL is
 # resolved at runtime from /config.json so one image ships everywhere.
 

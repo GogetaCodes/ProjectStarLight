@@ -44,7 +44,7 @@ if (-not (Test-Path $pwFile)) {
 }
 
 # 4) Verify the chosen interface exists in Scapy's view of the OS.
-$probeScript = Join-Path $env:TEMP "aegis_probe_iface.py"
+$probeScript = Join-Path $env:TEMP "outside_probe_iface.py"
 @'
 import sys
 from scapy.arch.windows import get_windows_if_list
@@ -77,7 +77,7 @@ $env:CAPTURE_INTERFACE = $Interface
 $env:LOG_LEVEL     = if ($env:LOG_LEVEL) { $env:LOG_LEVEL } else { "INFO" }
 
 Write-Host ""
-Write-Host "=== AEGIS host capture ===" -ForegroundColor Cyan
+Write-Host "=== Outside host capture ===" -ForegroundColor Cyan
 Write-Host "  Interface : $Interface"
 $redisDisplay = "$($env:REDIS_HOST):$($env:REDIS_PORT) (db=$($env:REDIS_DB))"
 Write-Host "  Redis     : $redisDisplay"

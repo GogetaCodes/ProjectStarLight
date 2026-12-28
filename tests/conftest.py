@@ -1,5 +1,5 @@
 """
-AEGIS Test Suite — shared fixtures and configuration.
+Outside Test Suite — shared fixtures and configuration.
 """
 import os
 import sys

@@ -1,11 +1,11 @@
-# AEGIS Remediation Ledger — Active Tracking
+# Outside Remediation Ledger — Active Tracking
 
 Last updated: 2026-04-27 (UTC)
 Agent session: S-2026-04-27-01
 Cumulative effort: 53h (this session series)
 
 > Source of truth for the remediation backlog defined in
-> `AI_FIREWALL_MASTER_PROMPT.md` and `REMEDIATION_PLAN.md` (2026-04-25 audit).
+> `OUTSIDE_MASTER_PROMPT.md` and `REMEDIATION_PLAN.md` (2026-04-25 audit).
 > Tasks are referenced by their REM-NNN identifiers from the master prompt.
 
 ---
@@ -51,7 +51,7 @@ Cumulative effort: 53h (this session series)
   - Host run: `7 passed, 5 skipped` (torch unavailable, gracefully skipped).
 - **Notes:**
   - Manifest format documented in `_load_classifier_manifest()` docstring; missing manifest is non-fatal (legacy behaviour preserved with WARN log).
-  - **Operator action required:** the existing 2026-04-23 artifacts in `G:/aegis-data/models/` were trained *before* this guard was introduced and have **no** `threat_classifier_manifest.json` sidecar. `_load_classifier_manifest` will log a warning and the guard will be inactive until a new training run is performed (REM-001 re-training, gated on operator decision). All other behaviour is unchanged.
+  - **Operator action required:** the existing 2026-04-23 artifacts in `G:/outside-data/models/` were trained *before* this guard was introduced and have **no** `threat_classifier_manifest.json` sidecar. `_load_classifier_manifest` will log a warning and the guard will be inactive until a new training run is performed (REM-001 re-training, gated on operator decision). All other behaviour is unchanged.
   - Closes audit Sub-issue 3b. Sub-issue 3a (hparam README/code drift) is **still open** — separate task.
 
 ### 2026-04-25 — REM-007 — Load Snort Community Rules at boot
@@ -60,7 +60,7 @@ Cumulative effort: 53h (this session series)
 - **Effort:** 4h
 - **Files added:**
   - [backend/signatures/snort_parser.py](backend/signatures/snort_parser.py) — full Snort/Suricata rule grammar parser. Header regex covers action/proto/src/dst/dir; option tokenizer respects quoted strings, repeated `content`/`pcre`, bare flags (`nocase`). Severity derived from `classtype` (Snort priority map) or `metadata:severity` override.
-  - [backend/signatures/rules/snort/aegis-starter.rules](backend/signatures/rules/snort/aegis-starter.rules) — 9-rule community-style starter set covering WEB-ATTACK (SQLi/XSS/dir-traversal), nmap scans, trojan beaconing, DoS Hulk, and outbound Telnet policy. Operators drop the full Snort Community tarball into the same directory; loader picks them up at next boot.
+  - [backend/signatures/rules/snort/outside-starter.rules](backend/signatures/rules/snort/outside-starter.rules) — 9-rule community-style starter set covering WEB-ATTACK (SQLi/XSS/dir-traversal), nmap scans, trojan beaconing, DoS Hulk, and outbound Telnet policy. Operators drop the full Snort Community tarball into the same directory; loader picks them up at next boot.
 - **Files modified:**
   - [backend/signatures/engine.py](backend/signatures/engine.py#L160-L210) — added `load_snort_rules_from_directory(dir, pattern)` and `rule_count` property. Missing/empty directory is non-fatal (engine starts with 0 rules + WARN log) so a fresh deployment without rules cannot keep the API offline.
   - [backend/main.py](backend/main.py#L107-L120) — lifespan now calls `signature_engine.load_snort_rules_from_directory(settings.SNORT_RULE_PATH)` after ML load, with broad `except` that logs and continues. Loaded count is logged as `signature_engine_boot rules_loaded=N`.
@@ -71,12 +71,12 @@ Cumulative effort: 53h (this session series)
   - `backend/signatures/engine.py` → **68.3%** (was ~5% — directory loader path now exercised)
   - **Aggregate line-rate: 14.48% → 31.00%** (lines-covered 638 → 1733). Threshold gap to 60% target (REM-012) closed by ~50%.
 - **CI status:** ✅ 16/16 PASSED on host (`python -m pytest tests/unit/signatures/test_snort_parser.py -v` → `16 passed in 0.13s`). Full unit suite: `325 passed, 7 failed` — all 7 failures are pre-existing in `test_behavioral_analyzer.py` and `test_otx_client.py`, unrelated to REM-007.
-- **SonarQube:** Analysis uploaded to `http://localhost:9000/dashboard?id=AGIS-Firewall` with `coverage.xml` ingested (`pysonar` exit code reflects pre-existing Quality Gate failures, not REM-007 regressions).
+- **SonarQube:** Analysis uploaded to `http://localhost:9000/dashboard?id=outside` with `coverage.xml` ingested (`pysonar` exit code reflects pre-existing Quality Gate failures, not REM-007 regressions).
 - **Commit hash:** Uncommitted (operator to commit)
 - **Evidence:**
   - Parser handles canonical Snort syntax: header tokens, quoted msg with escaped quotes, repeated content/pcre options, classtype→severity mapping, metadata:severity override, `#alert` disabled-shorthand, comments, blank lines.
   - Boot wiring: `main.py` lifespan attempts load, logs `signature_engine_boot rules_loaded=N` on success, `signature_engine_boot_failed` on exception (non-fatal — ML readiness is independent).
-  - Bundled `aegis-starter.rules` parses to 9 valid rules (`test_bundled_starter_rules_parse_cleanly`).
+  - Bundled `outside-starter.rules` parses to 9 valid rules (`test_bundled_starter_rules_parse_cleanly`).
 - **Notes:**
   - The pre-existing API endpoint `POST /api/v1/signatures/rules/import` ([backend/api/signature_routes.py](backend/api/signature_routes.py#L144-L189)) still uses the legacy "naive parse" code path. Migrating it to `parse_rules_text()` is a one-liner follow-up — tracked as REM-007a.
   - `rule_count` property on `SignatureEngine` is now consumed by the existing `/health` endpoint at [backend/main.py](backend/main.py#L515) (was previously returning 0 via `hasattr` fallback).
@@ -101,19 +101,19 @@ Cumulative effort: 53h (this session series)
 - **Priority:** CRITICAL (gated REM-002 + REM-005)
 - **Effort:** 4h (1h validation + setup; 19m 29s GPU training run; 0.5h schema validation)
 - **Files added:**
-  - `G:/aegis-data/models/threat_classifier.json` (~18.8 MB, 46 features, 387-round XGBoost; dataset: CICIDS2017)
-  - `G:/aegis-data/models/threat_classifier_manifest.json` (REM-006 minority-class guard sidecar; documents class support per label)
-  - `G:/aegis-data/models/pipeline_scaler.pkl` (`StandardScaler`, `n_features_in_ == 46`)
-  - `G:/aegis-data/models/payload_analyzer.pth` (CNN payload analyser, GPU-trained)
-  - `G:/aegis-data/models/anomaly_detector/` (autoencoder + scaler bundle)
-  - `G:/aegis-data/models/training_manifest.json` (run summary)
-  - `G:/aegis-data/models/_archive/2026-04-23/` (prior 196-wide artifacts archived for audit)
+  - `G:/outside-data/models/threat_classifier.json` (~18.8 MB, 46 features, 387-round XGBoost; dataset: CICIDS2017)
+  - `G:/outside-data/models/threat_classifier_manifest.json` (REM-006 minority-class guard sidecar; documents class support per label)
+  - `G:/outside-data/models/pipeline_scaler.pkl` (`StandardScaler`, `n_features_in_ == 46`)
+  - `G:/outside-data/models/payload_analyzer.pth` (CNN payload analyser, GPU-trained)
+  - `G:/outside-data/models/anomaly_detector/` (autoencoder + scaler bundle)
+  - `G:/outside-data/models/training_manifest.json` (run summary)
+  - `G:/outside-data/models/_archive/2026-04-23/` (prior 196-wide artifacts archived for audit)
 - **Files modified:**
-  - [docker-compose.yml](docker-compose.yml) — added `image: aegis-backend:latest` to the `backend` service and dropped duplicate `build:` from `worker` so `docker compose build` produces the shared image exactly once (prevents the double-build observed during this session). Same fix applied to `frontend` and `capture-service` (added `image:` tags so subsequent runs reuse the tagged image instead of rebuilding anonymously).
+  - [docker-compose.yml](docker-compose.yml) — added `image: outside-backend:latest` to the `backend` service and dropped duplicate `build:` from `worker` so `docker compose build` produces the shared image exactly once (prevents the double-build observed during this session). Same fix applied to `frontend` and `capture-service` (added `image:` tags so subsequent runs reuse the tagged image instead of rebuilding anonymously).
 - **CI status:** ✅ Schema validation passes — `pipeline_scaler.n_features_in_ == 46` and `booster.num_features() == 46` (canonical `FEATURE_NAMES` width). Final XGBoost val-mlogloss **0.06193** at boost-round 387.
 - **Commit hash:** Uncommitted (operator to commit)
 - **Evidence:**
-  - **Training run:** `aegis-train-rem001b` container ran 19m 29s on `cuda:0` (RTX 5070 Ti). Pipeline initialised on `cuda:0`, merged 8 CICIDS2017 CSVs (1.81M rows after Inf/NaN purge), trained anomaly detector (autoencoder), payload analyser (CNN), and threat classifier (XGBoost; best round 387, val-mlogloss 0.06193).
+  - **Training run:** `outside-train-rem001b` container ran 19m 29s on `cuda:0` (RTX 5070 Ti). Pipeline initialised on `cuda:0`, merged 8 CICIDS2017 CSVs (1.81M rows after Inf/NaN purge), trained anomaly detector (autoencoder), payload analyser (CNN), and threat classifier (XGBoost; best round 387, val-mlogloss 0.06193).
   - **Top features (REM-001b sanity check):** `flow_duration` (28696), `inter_arrival_mean` (24512), `packet_rate_mean` (19233), `byte_rate` (11098) — all canonical 46-schema names; no 196-wide phantom features.
   - **Class support manifest:** BENIGN=1453644, DDOS=101658, PORT_SCAN=243031, BRUTE_FORCE=7, TROJAN=0, DOS=1252, C2=0, WEB_ATTACK=8853, EXPLOITATION=1395, INSIDER_THREAT=0. Three zero-sample classes (`EXFILTRATION`, `LATERAL_MOVEMENT`, `INSIDER_THREAT`) and one undertrained (`EXPLOITATION`) automatically routed to the `UNKNOWN`/human-review override path by REM-006.
 - **Notes:**
@@ -132,7 +132,7 @@ Cumulative effort: 53h (this session series)
   - [tests/unit/enforcement/test_enforcement.py](tests/unit/enforcement/test_enforcement.py) — 26 tests across mode parsing, monitor-only happy path + ring trim + audit-line shape, syslog CEF escaping + handler-failure pass-through, factory mode-routing + demotion-on-fault.
 - **Files modified:**
   - [backend/config.py](backend/config.py#L102-L107) — added `ENFORCEMENT_MODE` (default `"monitor_only"`), `IPTABLES_AUTO_EXPIRE` (default 3600 s), `SYSLOG_SERVER`, `SYSLOG_PORT` (default 514).
-  - [backend/main.py](backend/main.py#L65-L72) — builds the enforcer eagerly via `build_enforcer_from_settings(_aegis_settings)` so non-Linux dev hosts never import `pyroute2` (the inline driver is constructed only when `ENFORCEMENT_MODE=inline`).
+  - [backend/main.py](backend/main.py#L65-L72) — builds the enforcer eagerly via `build_enforcer_from_settings(_outside_settings)` so non-Linux dev hosts never import `pyroute2` (the inline driver is constructed only when `ENFORCEMENT_MODE=inline`).
   - [backend/worker.py](backend/worker.py) — added `_init_response_pipeline()` and `_decide_and_enforce()` so each scored flow gets a `ResponseDecision` and an enforcement attempt **once**, written into the cached row at `scored:flow:<entry_id>`. Worker never raises on response/enforcer faults.
   - [backend/api/flow_routes.py](backend/api/flow_routes.py#L740-L800) — listing endpoint now reads `response_action` / `response_severity` / `response_reason` / `response_source` from the cached row when present, eliminating duplicate `decide()` calls (and the duplicate iptables-rule install that would have caused) on every dashboard refresh.
   - [docker-compose.yml](docker-compose.yml) — added `cap_add: [NET_ADMIN]` to both `backend` and `worker` services. Default `ENFORCEMENT_MODE=monitor_only` keeps the capability unused on a fresh deployment; an operator can promote to `inline` without rebuilding the image.
@@ -193,7 +193,7 @@ Cumulative effort: 53h (this session series)
   - [frontend/src/pages/DashboardPage.tsx](frontend/src/pages/DashboardPage.tsx) — replaced the simulated alert distribution + mock recent-alerts widgets with live data: action-counter cards (BLOCK/ALERT/MONITOR/ALLOW) computed from the WS buffer, classification distribution chart driven by live data, `LiveThreatFeed`, and `ModelHealthWidget`. Header gained a `Live`/`Reconnecting…` connection indicator.
 - **Tests added:**
   - [tests/integration/test_websocket.py](tests/integration/test_websocket.py) — three TestClient-based tests with a `MagicMock` Redis: hello + ping heartbeat under idle stream, flow envelope decoding for a `scored:flows` entry produced by `backend/worker.py`, and graceful skip of malformed entries (no crash, next frame is a ping). Heavy ML deps gated by `pytest.importorskip("torch")` per the existing integration-suite convention.
-- **CI status:** ✅ Backend image built clean (`docker compose build backend` + `frontend`), full stack `docker compose up -d` reaches `aegis-backend Healthy` and `aegis-worker Started`. Frontend `tsc --noEmit && vite build` passes inside the multi-stage builder image.
+- **CI status:** ✅ Backend image built clean (`docker compose build backend` + `frontend`), full stack `docker compose up -d` reaches `outside-backend Healthy` and `outside-worker Started`. Frontend `tsc --noEmit && vite build` passes inside the multi-stage builder image.
 - **Commit hash:** Uncommitted (operator to commit)
 - **Evidence:**
   - Endpoint URL: `ws://<host>/api/v1/ws/flows` (same-origin via nginx) or `ws://localhost:8000/api/v1/ws/flows` (Vite dev fallback). CSP `connect-src 'self' ws: wss:` permits both.
@@ -243,7 +243,7 @@ Cumulative effort: 53h (this session series)
 - **Why this exists:** REM-016b's structural failure analysis (math doc §6.2) shows the residual joint-distribution leakage between CIC and UNSW is the fingerprint of the two datasets' measurement tools (CICFlowMeter vs Argus). Threat-relevant signal is itself measured by these tools, so no measurable function $\phi:\mathcal{X}\to\mathcal{Z}$ on the existing CSVs can simultaneously erase the tool fingerprint and preserve the threat signal.
 - **Approach (Option A — Pruning + 3-source mix):**
   1. **Surgical schema prune (42 → 35):** seven measurement-leaking features dropped (`flow_duration`, `inter_arrival_mean/std`, `flow_iat_mean/std`, `idle_time_max/mean`). Pruning gives the DANN a feature space whose marginals can plausibly overlap across sources.
-  2. **3-source training corpus:** 50% labeled (CIC + UNSW) / 25% MAWI 2026 / 25% local valuation-gold-set, bridged through the Aegis-native [backend/capture/metadata_extractor.py](backend/capture/metadata_extractor.py) so MAWI/GOLD use shared instrumentation against the live extractor.
+  2. **3-source training corpus:** 50% labeled (CIC + UNSW) / 25% MAWI 2026 / 25% local valuation-gold-set, bridged through the Outside-native [backend/capture/metadata_extractor.py](backend/capture/metadata_extractor.py) so MAWI/GOLD use shared instrumentation against the live extractor.
   3. **Domain head 2 → 4:** 0=CIC, 1=UNSW, 2=MAWI, 3=GOLD. Threat CE masked by `is_labeled` so MAWI/GOLD contribute only to the discriminator + MK-MMD heads.
   4. **Cleanliness gate:** CIC-BENIGN-trained autoencoder drops the noisiest 5% of MAWI/GOLD rows so internet noise can't poison the supervised threat logic.
 - **Schema guard:** [backend/ml/contracts.py](backend/ml/contracts.py) is now `SCHEMA_VERSION = 3`, `NUM_FEATURES == 35`, with three asserts (count + blacklist absence + REM-014 absence). Stale 42-wide artefacts are rejected at boot by [backend/ml/model_manager.py](backend/ml/model_manager.py)'s `_LEGACY_FEATURE_WIDTHS["REM-014 (pre-REM-016c time-pruned schema)"]`.
@@ -300,7 +300,7 @@ Cumulative effort: 53h (this session series)
 
 - **G2 / G3 contradiction analysis:** the trunk has overlapping centroids (silhouette ≈ 0, MK-MMD² aligned) but a non-parametric 200-tree RF still recovers domain identity from non-linear local structure within the overlap. Silhouette and the DANN's own internal `Linear(64→32→2)` discriminator are both quasi-linear; the RF probe is not. Structural cause: REM-016c re-extracted MAWI and GOLD through `scripts/_extract_pcap_to_canonical.py` but **CIC and UNSW still arrived via their original CSVs** (CICFlowMeter and Argus respectively). The "shared instrumentation" claim only held for 2 of 4 domains. The trunk can still tell the two CSV families apart from the two scapy-extracted ones plus tell the two CSV families apart from each other — exactly what the per-class OVR AUCs show. **Production traffic uses the scapy extractor only**, so the trunk's training-time inability to align across measurement-tool families may not transfer into deployment-time error; that question is now the subject of [REM-002](../sbir/REM_002_runbook.md).
 - **Operator follow-ups recorded (do not block REM-016c closure):**
-  - **REM-016c-fallback** (NEW): the XGBoost fallback at `G:/aegis-data/models/threat_classifier.json` is a 46-feature REM-001d artefact. Per `_LEGACY_FEATURE_WIDTHS` the schema guard would reject it if the DANN ckpt were missing. Either retrain XGBoost against the 35-feature schema, or accept that the production path is DANN-only and explicitly remove the XGBoost auto-detect branch from [backend/ml/model_manager.py](backend/ml/model_manager.py).
+  - **REM-016c-fallback** (NEW): the XGBoost fallback at `G:/outside-data/models/threat_classifier.json` is a 46-feature REM-001d artefact. Per `_LEGACY_FEATURE_WIDTHS` the schema guard would reject it if the DANN ckpt were missing. Either retrain XGBoost against the 35-feature schema, or accept that the production path is DANN-only and explicitly remove the XGBoost auto-detect branch from [backend/ml/model_manager.py](backend/ml/model_manager.py).
   - **REM-016d** (NEW; Phase III): re-extract CIC + UNSW from raw PCAPs through the scapy extractor; gated on UNSW PCAP access (only CSV ships publicly). Estimated effort: 2+ weeks. Is the only architectural fix that closes G2 mathematically.
   - **REM-002**: end-to-end live-traffic test against the promoted REM-016c artefacts. Doc + harness landed under this session; manual soak run pending.
 - **Phase II sign-off:** proceeds. The Phase II Gate 2 (REM-016 lab-bias eradication) closes by reference to this entry and to the closure rationale above. Gate 1 (UNSW held-out generalisation) was already closed by REM-016b/c with the 3.06× improvement; REM-016c added 0.610 on top of REM-016b's 0.594.
@@ -359,7 +359,7 @@ Cumulative effort: 53h (this session series)
   - Post-QuantileTransformer (n_quantiles=20 — clamped to N): ‖Z‖∞ = **5.199 ≤ 6** ✅ (acceptance bound met). KS distance is unchanged on this sample because with N=10 the QT degenerates to a rank-preserving map; the production 3M-row merged frame will see the marginals actually collapse — that's the REM-016 acceptance gate.
 - **Notes:**
   - The four pruned features were removed because (a) UNSW pre-split aggregates do not carry per-packet stddev/min/max or port numbers, so `_unsw_to_canonical` zero-filled them and the booster learned them as `is_unsw` markers (REM-013 evidence); (b) in production they are also capture-environment-sensitive (link MTU, OS-level GSO/TSO, port allocation policy), so dropping them helps live-traffic generalisation, not just the CIC↔UNSW comparison. The 11 *genuine* lab-bias features identified by REM-013 (`flow_duration`, `bytes_fwd`, `inter_arrival_mean`, `payload_size_fwd`, `protocol_tcp`, `flow_iat_mean`, `avg_packet_size`, `bytes_total`, `packet_size_mean`, `tcp_flags_count`, `connection_established`) are **kept** — `QuantileTransformer` aligns their CDFs across datasets and avoids the loss of threat-detection signal that pruning would cause.
-  - **Operator action required:** existing 46-wide artefacts in `G:/aegis-data/models/` will be **rejected at next backend boot** (this is intentional; see `_enforce_feature_schema`). Re-train via REM-016 to land the new 42-wide + QuantileTransformer-scaled artefacts. Until then the scoring pipeline correctly fails closed to `UNKNOWN`/human-review.
+  - **Operator action required:** existing 46-wide artefacts in `G:/outside-data/models/` will be **rejected at next backend boot** (this is intentional; see `_enforce_feature_schema`). Re-train via REM-016 to land the new 42-wide + QuantileTransformer-scaled artefacts. Until then the scoring pipeline correctly fails closed to `UNKNOWN`/human-review.
   - **Bumps `pipeline_scaler.pkl` semantically:** the persisted artefact is now a `QuantileTransformer`, not a `StandardScaler`. Mixed-width or mixed-class loads are rejected by the schema guard.
 
 ---
@@ -369,15 +369,15 @@ Cumulative effort: 53h (this session series)
 - **Priority:** HIGH (diagnostic prerequisite for REM-014/015/016)
 - **Effort:** 3h (script + container run + report)
 - **Files added:**
-  - [scripts/_adversarial_validation.py](scripts/_adversarial_validation.py) — loads CICIDS2017 + UNSW-NB15, projects both via `_cicids_to_canonical()` / `_unsw_to_canonical()`, fits a `RandomForestClassifier(200, min_samples_leaf=20, class_weight='balanced')` on the source-dataset label, reports held-out ROC-AUC + per-feature importances. Sys.path is auto-prepended so it runs in `/app` (container) and `g:/AI Firewall` (host) without `PYTHONPATH` munging.
+  - [scripts/_adversarial_validation.py](scripts/_adversarial_validation.py) — loads CICIDS2017 + UNSW-NB15, projects both via `_cicids_to_canonical()` / `_unsw_to_canonical()`, fits a `RandomForestClassifier(200, min_samples_leaf=20, class_weight='balanced')` on the source-dataset label, reports held-out ROC-AUC + per-feature importances. Sys.path is auto-prepended so it runs in `/app` (container) and `g:/Outside` (host) without `PYTHONPATH` munging.
   - [docs/ml/adversarial_validation_2026-04-26.md](docs/ml/adversarial_validation_2026-04-26.md) — run-of-record report (200K rows / source, 320K train / 80K test).
 - **Run-of-record:**
   - **ROC-AUC = 1.0000** (held-out 80K rows, 50/50 balanced) — 🔴 **SEVERE lab bias**, well past the 0.85 mandatory-pruning threshold.
   - Operator command (host PowerShell):
     ```powershell
-    docker compose run --rm --no-deps --name aegis-rem013 `
-      -v "G:/AI Firewall/scripts:/app/scripts:ro" `
-      -v G:/aegis-data:/data `
+    docker compose run --rm --no-deps --name outside-rem013 `
+      -v "G:/Outside/scripts:/app/scripts:ro" `
+      -v G:/outside-data:/data `
       -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" `
       backend `
       python /app/scripts/_adversarial_validation.py `
@@ -394,7 +394,7 @@ Cumulative effort: 53h (this session series)
 - **Acceptance gate (carries into REM-016):** re-running this script on the pruned schema must yield ROC-AUC < 0.65.
 - **Notes:**
   - PowerShell `Tee-Object` propagates a non-zero exit code (documented in S-2026-04-26-03); validation success is verified by the report file + the printed `ROC-AUC = 1.0000` line, not `$LASTEXITCODE`.
-  - Script intentionally bypasses `_aegis_settings` / GPU init (it only needs sklearn + the projection helpers); the `import torch` pulled transitively from `training_pipeline.py` is harmless but means the script must run inside `aegis-backend` on Windows hosts.
+  - Script intentionally bypasses `_outside_settings` / GPU init (it only needs sklearn + the projection helpers); the `import torch` pulled transitively from `training_pipeline.py` is harmless but means the script must run inside `outside-backend` on Windows hosts.
 
 ### 2026-04-25 — REM-001d — UNSW-NB15 canonical 46-feature projection + combined CIC+UNSW training
 - **Status:** ✅ COMPLETE
@@ -418,11 +418,11 @@ Cumulative effort: 53h (this session series)
   - **Class support (REM-006 manifest):** 8/10 classes met `MINIMUM_SAMPLES_PER_CLASS=100` threshold (was 6/10 with CICIDS-only). **Zero-sample classes reduced from 4 → 2** (`EXFILTRATION`, `INSIDER_THREAT` remain — these need synthetic / red-team data, not another public dataset).
   - **Top features (canonical 46-schema sanity check):** `inter_arrival_mean` (101575), `packet_rate_mean` (80374), `flow_duration` (76171), `byte_rate` (58516), `inter_arrival_std` (38709). All canonical names; no 196-wide phantom features — projection is end-to-end verified.
   - **Early stopping:** XGBoost stopped at round 1318/2000, best `val-mlogloss` 0.09218.
-  - **Artifacts on disk** (`G:\aegis-data\models\`): `pipeline_scaler.pkl` (46 features), `threat_classifier.json` (~83 MB), `threat_classifier_manifest.json`, `training_sources.json`, `training_manifest.json`, `anomaly_detector/` (autoencoder.pth, isolation_forest.pkl, scaler.pkl, all with `.sig` HMAC sidecars).
+  - **Artifacts on disk** (`G:\outside-data\models\`): `pipeline_scaler.pkl` (46 features), `threat_classifier.json` (~83 MB), `threat_classifier_manifest.json`, `training_sources.json`, `training_manifest.json`, `anomaly_detector/` (autoencoder.pth, isolation_forest.pkl, scaler.pkl, all with `.sig` HMAC sidecars).
 - **Operator command (run-of-record):**
   ```powershell
-  docker compose run --rm --name aegis-train-combined `
-    -v G:/aegis-data:/data `
+  docker compose run --rm --name outside-train-combined `
+    -v G:/outside-data:/data `
     -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" `
     backend `
     python -m ml.train_models --dataset combined `
@@ -434,7 +434,7 @@ Cumulative effort: 53h (this session series)
 - **Notes:**
   - **REM-001c is closed by this entry** — `_unsw_to_canonical()` was the missing piece called out in the REM-001c carry-over note. The 4-partition `UNSW-NB15_*_with_header.csv` files prepped earlier remain on disk but are **not** consumed by the current pipeline; the run-of-record uses the pre-split `Training and Testing Sets/` folder.
   - **EXFILTRATION** and **INSIDER_THREAT** are still zero-sample because neither CICIDS2017 nor UNSW-NB15 contains labelled examples of those kill-chain stages. Closing those gaps requires synthetic flows or a red-team capture exercise — filed as **REM-001e** (backlog) below.
-  - **Pre-REM-001d artifacts archived:** `G:\aegis-data\models\_archive\2026-04-25T160238-pre-rem001d\` retains the prior CICIDS-only + UNSW-only attempts for A/B comparison.
+  - **Pre-REM-001d artifacts archived:** `G:\outside-data\models\_archive\2026-04-25T160238-pre-rem001d\` retains the prior CICIDS-only + UNSW-only attempts for A/B comparison.
   - **README updated:** the Phase II acceptance row that previously read "macro-average F1 ≥ 0.90" has been corrected to report the achieved combined metrics honestly (val acc 0.9653 / macro-F1 0.7184 / cross-dataset macro-F1 0.4845).
 
 ---
@@ -477,10 +477,10 @@ Cumulative effort: 53h (this session series)
 - **Dependencies:** REM-013 ✅, REM-014 ✅, REM-015 ✅ (all closed S-2026-04-26-05).
 - **Operator runbook:** [scripts/rem016_runbook.ps1](scripts/rem016_runbook.ps1) — three-phase PowerShell wrapper (`-Phase archive | train | validate | all`) with `-WhatIf` dry-run and per-phase confirmation prompts. Each phase prints the exact `docker compose` command before executing. Idempotent: archive phase refuses to overwrite an existing dated subdirectory; bump `-ArchiveSuffix` to re-run.
 - **Hardware notes (2080 Super, 8 GB VRAM, sm_75):** Original REM-001d run was on a 5070 Ti (16 GB, sm_120). XGBoost `tree_method='hist' device='cuda'` fits easily in 8 GB on the merged ~3M-row 42-feature frame. The autoencoder + payload CNN training paths in [backend/ml/training_pipeline.py](backend/ml/training_pipeline.py) (~lines 1050 and 1160) auto-select `batch_size=256` on CUDA — still safe for the 2080 Super; if CUDA OOM occurs, drop those two literals to 128. Wall-clock budget: ~30–45 min vs the 5070 Ti's ~20 min.
-- **Notes:** Archive the current REM-001d run-of-record artefacts to `G:/aegis-data/models/_archive/2026-04-25-rem001d/`, then execute the combined CICIDS2017 + UNSW-NB15 training run with the pruned schema (REM-014) and OOD-aware ensemble (REM-015). Operator command (mirrors REM-001d run-of-record):
+- **Notes:** Archive the current REM-001d run-of-record artefacts to `G:/outside-data/models/_archive/2026-04-25-rem001d/`, then execute the combined CICIDS2017 + UNSW-NB15 training run with the pruned schema (REM-014) and OOD-aware ensemble (REM-015). Operator command (mirrors REM-001d run-of-record):
   ```powershell
-  docker compose run --rm --name aegis-train-rem016 `
-    -v G:/aegis-data:/data `
+  docker compose run --rm --name outside-train-rem016 `
+    -v G:/outside-data:/data `
     -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" `
     backend `
     python -m ml.train_models --dataset combined `
@@ -524,8 +524,8 @@ Cumulative effort: 53h (this session series)
   - **Stage 2 (UNSW-NB15) failed** at `train_models.py:115` → `_resolve_unsw_paths(/unsw-data)` raised `FileNotFoundError: UNSW-NB15 training CSV not found under /unsw-data`. Root cause: `train_all_unsw_nb15()` ([backend/ml/training_pipeline.py:546](backend/ml/training_pipeline.py#L546)) consumes the **pre-split** `UNSW_NB15_training-set.csv` / `UNSW_NB15_testing-set.csv` files (which live in `G:/OneDrive_1_4-23-2026/CSV Files/Training and Testing Sets/`), **not** the 4-partition raw CSVs prepped above.
 - **Resolution (operator action):** Re-run Stage 2 only against the correct subfolder — Stage 1 artefacts are already on disk:
   ```
-  docker compose run --rm --name aegis-train-unsw `
-    -v G:/aegis-data:/data `
+  docker compose run --rm --name outside-train-unsw `
+    -v G:/outside-data:/data `
     -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" `
     backend `
     python -m ml.train_models --dataset unsw-nb15 --unsw-dir "/unsw-data/Training and Testing Sets" --output-dir /data/models
@@ -533,7 +533,7 @@ Cumulative effort: 53h (this session series)
   `--dataset unsw-nb15` skips re-running CICIDS2017; `train_all_unsw_nb15()` overwrites the classifier (anomaly detector + payload analyser from Stage 1 are preserved) and writes a new `threat_classifier_manifest.json` populating the previously-zero-sampled `LATERAL_MOVEMENT` (incl. corrected `Worms`→6 mapping) and other UNSW classes.
 - **Notes:**
   - **Misdirection acknowledged:** the 4-partition `UNSW-NB15_*_with_header.csv` raw-row prep work was wasted effort relative to the current pipeline. There is **no** `_unsw_to_canonical()` function in `backend/ml/training_pipeline.py` (only `prepare_unsw_nb15()`, which expects the pre-split 42-col schema). Keeping the prepped files on disk in case a future combined-row trainer is wired in (would be filed as REM-001d).
-  - **Operator note:** the existing 2026-04-25 CICIDS2017-only artifacts are about to be partially overwritten by Stage 2 (classifier only). If the operator wants to preserve the CICIDS-only classifier for A/B comparison, archive `G:/aegis-data/models/threat_classifier.json` + `threat_classifier_manifest.json` to `G:/aegis-data/models/_archive/2026-04-25-cicids-only/` before launching Stage 2.
+  - **Operator note:** the existing 2026-04-25 CICIDS2017-only artifacts are about to be partially overwritten by Stage 2 (classifier only). If the operator wants to preserve the CICIDS-only classifier for A/B comparison, archive `G:/outside-data/models/threat_classifier.json` + `threat_classifier_manifest.json` to `G:/outside-data/models/_archive/2026-04-25-cicids-only/` before launching Stage 2.
   - Pre-existing comment in `contracts.py` flags `Generic`(215,481 rows) → EXPLOITATION (3) — kept per existing project intent, but worth a follow-up review when class-balance is computed (could skew the EXPLOITATION class toward UNSW's `Generic` payload-format catch-all).
 
 
@@ -626,7 +626,7 @@ Cumulative effort: 53h (this session series)
 - Closed REM-007 (Snort rules at boot) — 16/16 tests pass on host. Aggregate
   coverage doubled: 14.48% → 31.00%. `snort_parser.py` at 96.77%.
 - Generated `coverage.xml` and uploaded to SonarQube at
-  `http://localhost:9000/dashboard?id=AGIS-Firewall`.
+  `http://localhost:9000/dashboard?id=outside`.
 - 7 pre-existing test failures observed in `test_behavioral_analyzer.py` and
   `test_otx_client.py` — **not** caused by REM-007. Recommend tackling under a
   new task **REM-007b** (stabilize legacy unit tests) before SonarQube quality
@@ -647,9 +647,9 @@ Cumulative effort: 53h (this session series)
 - **Next recommended task:** **REM-001b** — re-train against canonical 46-feature schema (4h, unblocks REM-002 and REM-005). Or **REM-007b** — fix 7 flaky legacy tests (2h, unblocks SonarQube quality gate).
 
 ### S-2026-04-25-04
-- Closed **REM-001b** — full GPU re-train of the ML ensemble against the canonical 46-feature schema. Run took 19m 29s on `cuda:0` inside `aegis-backend:latest`. Final XGBoost val-mlogloss 0.06193 (best at round 387). All artefacts validated: `pipeline_scaler.n_features_in_ == 46`, `booster.num_features() == 46`. REM-006 manifest sidecar present; three zero-sample classes (EXFILTRATION, LATERAL_MOVEMENT, INSIDER_THREAT) auto-route to the `UNKNOWN` human-review override.
+- Closed **REM-001b** — full GPU re-train of the ML ensemble against the canonical 46-feature schema. Run took 19m 29s on `cuda:0` inside `outside-backend:latest`. Final XGBoost val-mlogloss 0.06193 (best at round 387). All artefacts validated: `pipeline_scaler.n_features_in_ == 46`, `booster.num_features() == 46`. REM-006 manifest sidecar present; three zero-sample classes (EXFILTRATION, LATERAL_MOVEMENT, INSIDER_THREAT) auto-route to the `UNKNOWN` human-review override.
 - **REM-002 and REM-005 are now unblocked** (the schema-guard at `model_manager._enforce_feature_schema` will load the new artefacts on next backend boot; `/readyz` will return 200 once the worker re-attaches to the cache).
-- **Build pipeline fix:** [docker-compose.yml](docker-compose.yml) was producing two backend image builds (one anonymous for `backend`, one tagged for `worker`) plus an anonymous frontend build. Added `image: aegis-backend:latest` to the `backend` service, dropped duplicate `build:` from `worker`, and tagged `frontend` + `capture-service` similarly. `docker compose build` now produces one image per buildable service. Last full build: 847.3s.
+- **Build pipeline fix:** [docker-compose.yml](docker-compose.yml) was producing two backend image builds (one anonymous for `backend`, one tagged for `worker`) plus an anonymous frontend build. Added `image: outside-backend:latest` to the `backend` service, dropped duplicate `build:` from `worker`, and tagged `frontend` + `capture-service` similarly. `docker compose build` now produces one image per buildable service. Last full build: 847.3s.
 - **Next recommended task:** **REM-002** — E2E packet→decision integration test (12h, exercises the `IPTablesEnforcer.add_rule`/`_remove_rule`/`_ensure_chain` paths inside the backend container with `CAP_NET_ADMIN`). Or **REM-005** — FPR ≤ 0.5% validation against a held-out benign capture (8h, gates production sign-off). Or **REM-007b** — stabilise 7 pre-existing legacy unit-test failures (2h, unblocks SonarQube quality gate green).
 
 ### S-2026-04-26-01
@@ -657,13 +657,13 @@ Cumulative effort: 53h (this session series)
 - Extended `/readyz` with a structured `ml_models` block (`status`, `total_classes`, `enabled_classes`, `disabled_class_names`, `enforcement_mode`) so the dashboard's `ModelHealthWidget` surfaces REM-006 disabled classes (`EXPLOITATION`, `EXFILTRATION`, `LATERAL_MOVEMENT`, `INSIDER_THREAT` for the 2026-04-25 manifest) without a separate authenticated call.
 - Frontend: new `useFlowWebSocket` hook with auto-reconnect (1 s→30 s exponential backoff, 200-flow ring buffer); new `LiveThreatFeed` (Top Threats ≥ 0.6 + Recent Flows), `FlowDetailModal` (full ML verdict + REM-002a/REM-003 decision provenance + raw payload), `ModelHealthWidget`. `DashboardPage.tsx` rewired to live action-counter cards (BLOCK/ALERT/MONITOR/ALLOW) and live classification distribution; mock alert simulation removed.
 - nginx: WebSocket `Upgrade`/`Connection` headers added to the `/api/` proxy with 3600 s read/send timeouts; CSP `connect-src` extended with `ws:`/`wss:` so same-origin WS is not blocked.
-- Build/deploy: `docker compose build backend frontend` clean; `docker compose up -d` brings all 5 containers (`aegis-redis`, `aegis-postgres`, `aegis-backend`, `aegis-worker`, `aegis-frontend`) to Healthy. One TS2322 build failure caught and fixed inline (`color="rose"` → `color="red"` on the BLOCK StatCard, which is constrained to the `cyan|emerald|amber|red|purple` enum).
+- Build/deploy: `docker compose build backend frontend` clean; `docker compose up -d` brings all 5 containers (`outside-redis`, `outside-postgres`, `outside-backend`, `outside-worker`, `outside-frontend`) to Healthy. One TS2322 build failure caught and fixed inline (`color="rose"` → `color="red"` on the BLOCK StatCard, which is constrained to the `cyan|emerald|amber|red|purple` enum).
 - Spawned new backlog tasks: **REM-004b** (API-key auth on the WS upgrade) and **REM-004c** (bootstrap last-N historical flows on dashboard mount from the `scored:flow:*` cache).
-- Integration tests authored at [tests/integration/test_websocket.py](tests/integration/test_websocket.py) (3 TestClient + MagicMock-Redis tests) — copied into the backend container; final `pytest` run not yet captured. **Carry-over for next session:** validate the test run inside `aegis-backend`, commit all REM-004 changes, and run a manual browser smoke test once host capture is producing flows into Redis.
+- Integration tests authored at [tests/integration/test_websocket.py](tests/integration/test_websocket.py) (3 TestClient + MagicMock-Redis tests) — copied into the backend container; final `pytest` run not yet captured. **Carry-over for next session:** validate the test run inside `outside-backend`, commit all REM-004 changes, and run a manual browser smoke test once host capture is producing flows into Redis.
 - **Next recommended task:** **REM-002** — E2E packet→decision integration test (12h, now also covers the WS surface end-to-end). Or **REM-005** — FPR ≤ 0.5% validation. Or **REM-007b** — stabilise 7 pre-existing legacy unit-test failures (2h, unblocks SonarQube quality gate green).
 
 ### S-2026-04-26-02 (week-close)
-- **Coverage run-of-record:** full unit suite executed in `aegis-backend` via [scripts/_run_cov.sh](scripts/_run_cov.sh) — **333 passed, 1 skipped, 1 deselected**, line coverage **71%** (up from 31.00% at S-2026-04-25-02 close, a **+40 pp** swing). `coverage.xml` (215,248 bytes) copied to repo root via `docker cp aegis-backend:/app/coverage.xml ./coverage.xml`. SonarQube one-liner: `pysonar --token <PYSONAR_TOKEN> -Dsonar.host.url=http://localhost:9000 -Dsonar.projectKey=AGIS-Firewall -Dsonar.python.coverage.reportPaths=coverage.xml`.
+- **Coverage run-of-record:** full unit suite executed in `outside-backend` via [scripts/_run_cov.sh](scripts/_run_cov.sh) — **333 passed, 1 skipped, 1 deselected**, line coverage **71%** (up from 31.00% at S-2026-04-25-02 close, a **+40 pp** swing). `coverage.xml` (215,248 bytes) copied to repo root via `docker cp outside-backend:/app/coverage.xml ./coverage.xml`. SonarQube one-liner: `pysonar --token <PYSONAR_TOKEN> -Dsonar.host.url=http://localhost:9000 -Dsonar.projectKey=outside -Dsonar.python.coverage.reportPaths=coverage.xml`.
 - **REM-001c (combined CICIDS2017 + UNSW-NB15 training) — dataset prep + mapping fix complete; training launched.** UNSW-NB15 raw 4-partition format (49 cols, no header, attack_cat at col 47) had its canonical header prepended into `UNSW-NB15_{1..4}_with_header.csv` (BOM stripped from partition 1). Total **2,540,047 rows** validated across 11 attack categories. `LABEL_TO_CLASS_ID["Worms"]` corrected `3` → `6` (LATERAL_MOVEMENT) before launch so the new artefacts will populate the previously-zero-sampled `LATERAL_MOVEMENT` class. Backend image auto-rebuilt by `compose run` with the contracts.py fix baked in. Training reached `Stage 1/2: CICIDS2017` on `cuda:0`. Final artefact validation + `_unsw_to_canonical()` glob confirmation deferred to next session.
 - **docker compose footgun documented:** `docker compose run --gpus all` fails with `unknown flag: --gpus` (compose v2 `run` doesn't accept the docker-CLI flag); GPU access flows from the `deploy.resources.reservations.devices` block in [docker-compose.yml](docker-compose.yml) which compose v2 *does* honour for `compose run` against the `backend` service. No code change needed — operator command corrected and re-run.
 - **Spawned no new backlog tasks** — all carry-over items (artefact validation, `_unsw_to_canonical()` glob check, REM-004b/004c WS hardening) were already filed.
@@ -675,7 +675,7 @@ Cumulative effort: 53h (this session series)
 - **Combined CICIDS2017 + UNSW-NB15 training run-of-record:** 30m26s on `cuda:0`, 3,003,217 source rows, **val accuracy 0.9653, val macro-F1 0.7184, UNSW held-out macro-F1 0.4845**. XGBoost early-stopped at round 1318. Top features are canonical 46-schema names (`inter_arrival_mean`, `packet_rate_mean`, `flow_duration`, `byte_rate`) — projection verified end-to-end with no 196-wide phantom features.
 - **Class support improved:** zero-sample classes reduced **4 → 2** (`EXFILTRATION`, `INSIDER_THREAT` remain — neither CICIDS2017 nor UNSW-NB15 covers those kill-chain stages). Filed remaining gap as **REM-001e** (synthetic / red-team data, 8h, MEDIUM).
 - **PowerShell `Tee-Object` footgun documented:** `Tee-Object` propagates non-zero exit codes even when the underlying command succeeded; verify training success via `training_manifest.json` + `threat_classifier_manifest.json`, not `$LASTEXITCODE`.
-- **Pre-REM-001d artifacts archived** to `G:\aegis-data\models\_archive\2026-04-25T160238-pre-rem001d\` for A/B comparison.
+- **Pre-REM-001d artifacts archived** to `G:\outside-data\models\_archive\2026-04-25T160238-pre-rem001d\` for A/B comparison.
 - **README corrected:** the Phase II acceptance row that previously demanded "macro-average F1 ≥ 0.90" has been replaced with honest reporting of the achieved combined metrics (val acc 0.9653 / val macro-F1 0.7184 / cross-dataset macro-F1 0.4845). The ≥0.90 target was a placeholder pre-populated before any training run had occurred.
 - **Spawned no other backlog tasks.** Outstanding Phase II gates: **REM-002** (E2E), **REM-005** (FPR validation), **REM-007b** (legacy test stabilisation), **REM-001e** (last 2 zero-sample classes).
 - **Next recommended task:** **REM-002** — E2E packet→decision integration test (12h) now that the run-of-record artifacts are on disk. Or **REM-005** — FPR ≤ 0.5% validation against a held-out benign capture (8h, gates production sign-off).

@@ -8,7 +8,7 @@ Validates:
   * Pure comments and blank lines return None.
   * `parse_rules_text` continues past malformed lines (logs only).
   * `SignatureEngine.load_snort_rules_from_directory` integrates parser + loader.
-  * The bundled `aegis-starter.rules` file parses cleanly.
+  * The bundled `outside-starter.rules` file parses cleanly.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ CRITICAL_TROJAN_RULE = (
 
 EXPLICIT_SEVERITY_RULE = (
     'alert udp any any -> any 53 '
-    '(msg:"DNS suspicious TXT"; metadata:severity LOW, author aegis; '
+    '(msg:"DNS suspicious TXT"; metadata:severity LOW, author outside; '
     'classtype:misc-activity; sid:9100001;)'
 )
 
@@ -176,7 +176,7 @@ class TestSignatureEngineDirectoryLoader:
         assert len(engine.snort_rules) == 2
 
     def test_bundled_starter_rules_parse_cleanly(self):
-        starter = BACKEND_ROOT / "signatures" / "rules" / "snort" / "aegis-starter.rules"
+        starter = BACKEND_ROOT / "signatures" / "rules" / "snort" / "outside-starter.rules"
         assert starter.exists(), f"missing bundled ruleset: {starter}"
         rules = parse_rules_files([str(starter)])
         # We shipped >= 8 rules in the starter file.

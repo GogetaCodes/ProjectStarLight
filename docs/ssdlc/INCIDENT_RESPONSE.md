@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — Incident Response Runbook
+# Outside — Incident Response Runbook
 
 **Classification:** UNCLASSIFIED // FOUO  
 **Version:** 1.0  

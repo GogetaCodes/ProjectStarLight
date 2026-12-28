@@ -10,7 +10,7 @@ Usage::
     python scripts/pull_model.py \
         --source https://example.com/llama3.1-8b-instruct-q4_K_M.gguf \
         --model-name llama3.1-8b-instruct-q4_K_M \
-        --out-dir /var/lib/aegis/llm \
+        --out-dir /var/lib/outside/llm \
         --signing-key .secrets/llm_manifest_signing_key
 
 The resulting ``manifest.json`` is what ``backend/llm/manifest.py`` verifies
@@ -77,7 +77,7 @@ def _hash_local(path: Path) -> Tuple[int, str]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="AEGIS LLM model pull + sign")
+    ap = argparse.ArgumentParser(description="Outside LLM model pull + sign")
     ap.add_argument("--source", required=True, help="https:// URL or file path")
     ap.add_argument("--model-name", required=True)
     ap.add_argument("--out-dir", required=True)

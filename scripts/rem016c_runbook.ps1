@@ -5,7 +5,7 @@
 .DESCRIPTION
   Six phases that take REM-016b -> REM-016c (Series A audit-grade):
 
-    1. ARCHIVE       -- snapshot existing G:\aegis-data\models\* to a
+    1. ARCHIVE       -- snapshot existing G:\outside-data\models\* to a
                         timestamped folder. Reversible.
     2. CAPTURE-GOLD  -- run scripts/_capture_valuation_gold.ps1 to
                         produce the local valuation-gold-set PCAP
@@ -68,11 +68,11 @@ param(
     [double]$MawiShare = 0.5,
 
     # Paths.
-    [string]$ModelsRoot = 'G:/aegis-data/models',
+    [string]$ModelsRoot = 'G:/outside-data/models',
     [string]$UnswMount = 'G:/OneDrive_1_4-23-2026/CSV Files',
-    [string]$TrainingDataDir = 'G:/AI Firewall/TrainingData',
-    [string]$MawiPcapDir = 'G:/AI Firewall/TrainingData/mawi',
-    [string]$GoldPcapDir = 'G:/aegis-data/valuation_gold_set',
+    [string]$TrainingDataDir = 'G:/Outside/TrainingData',
+    [string]$MawiPcapDir = 'G:/Outside/TrainingData/mawi',
+    [string]$GoldPcapDir = 'G:/outside-data/valuation_gold_set',
 
     # Capture-gold knobs.
     [int]$GoldSliceSeconds = 300,
@@ -283,7 +283,7 @@ function Invoke-Phase-Train {
     $ErrorActionPreference = 'Continue'
     try {
         docker compose run --rm --no-deps `
-            -v G:/aegis-data:/data `
+            -v G:/outside-data:/data `
             -v "${UnswMount}:/unsw-data:ro" `
             -v "${repoRoot}:/repo:ro" `
             -v "${TrainingDataDir}:/training:ro" `
@@ -329,7 +329,7 @@ function Invoke-Phase-Validate {
         # 4-way RF probe
         Write-Host "  -> 4-way adversarial RF probe"
         docker compose run --rm --no-deps `
-            -v G:/aegis-data:/data `
+            -v G:/outside-data:/data `
             -v "${UnswMount}:/unsw-data:ro" `
             -v "${repoRoot}:/repo:ro" `
             -v "${TrainingDataDir}:/training:ro" `
@@ -347,7 +347,7 @@ function Invoke-Phase-Validate {
         # Cross-dataset silhouette
         Write-Host "  -> 4-way cross-dataset silhouette"
         docker compose run --rm --no-deps `
-            -v G:/aegis-data:/data `
+            -v G:/outside-data:/data `
             -v "${UnswMount}:/unsw-data:ro" `
             -v "${repoRoot}:/repo:ro" `
             -v "${TrainingDataDir}:/training:ro" `

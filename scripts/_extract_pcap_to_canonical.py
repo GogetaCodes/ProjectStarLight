@@ -28,7 +28,7 @@ Usage::
 
     # Gold-set bulk ingest (directory of slices)
     python scripts/_extract_pcap_to_canonical.py \\
-        --pcap-dir G:/aegis-data/valuation_gold_set \\
+        --pcap-dir G:/outside-data/valuation_gold_set \\
         --out TrainingData/_canonical/valuation_gold.parquet \\
         --domain-id 3
 """

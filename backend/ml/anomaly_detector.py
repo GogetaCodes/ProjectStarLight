@@ -24,7 +24,7 @@ def _model_signing_key() -> bytes:
     key = os.environ.get("MODEL_SIGNING_KEY", "")
     if not key:
         logger.warning("MODEL_SIGNING_KEY not set — using fallback key. Set in production.")
-        key = "ai-firewall-model-integrity-default"
+        key = "outside-model-integrity-default"
     return key.encode()
 
 

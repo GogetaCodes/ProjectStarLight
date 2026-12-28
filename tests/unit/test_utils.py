@@ -1,5 +1,5 @@
 """
-Unit tests for utils.errors (AegisError + ErrorCode) and
+Unit tests for utils.errors (OutsideError + ErrorCode) and
 utils.fips_crypto (SHA-256, HMAC-SHA256, AES-256-GCM) and
 utils.gpu_monitor (no-GPU fallback path, monitor stats).
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from utils.errors import AegisError, ErrorCode
+from utils.errors import OutsideError, ErrorCode
 from utils import fips_crypto
 
 
@@ -27,21 +27,21 @@ class TestErrorCode:
         assert ErrorCode.MODEL_NOT_LOADED.value == "MODEL_NOT_LOADED"
 
 
-class TestAegisError:
+class TestOutsideError:
     def test_default_status_code(self):
-        err = AegisError(ErrorCode.INTERNAL_ERROR, "boom")
+        err = OutsideError(ErrorCode.INTERNAL_ERROR, "boom")
         assert err.status_code == 500
 
     def test_custom_status_code(self):
-        err = AegisError(ErrorCode.REDIS_UNAVAILABLE, "redis down", status_code=503)
+        err = OutsideError(ErrorCode.REDIS_UNAVAILABLE, "redis down", status_code=503)
         assert err.status_code == 503
 
     def test_message_contains_code(self):
-        err = AegisError(ErrorCode.RATE_LIMITED, "too many requests")
+        err = OutsideError(ErrorCode.RATE_LIMITED, "too many requests")
         assert "RATE_LIMITED" in str(err)
 
     def test_to_dict_no_extra(self):
-        err = AegisError(ErrorCode.UNAUTHORIZED, "auth failed", status_code=401)
+        err = OutsideError(ErrorCode.UNAUTHORIZED, "auth failed", status_code=401)
         d = err.to_dict()
         assert d["code"] == "UNAUTHORIZED"
         assert d["detail"] == "auth failed"
@@ -49,28 +49,28 @@ class TestAegisError:
         assert "extra" not in d
 
     def test_to_dict_with_extra(self):
-        err = AegisError(ErrorCode.DB_UNAVAILABLE, "db down", extra={"retry_after": 30})
+        err = OutsideError(ErrorCode.DB_UNAVAILABLE, "db down", extra={"retry_after": 30})
         d = err.to_dict()
         assert "extra" in d
         assert d["extra"]["retry_after"] == 30
 
     def test_extra_dict_is_copied(self):
         original = {"key": "value"}
-        err = AegisError(ErrorCode.INTERNAL_ERROR, "test", extra=original)
+        err = OutsideError(ErrorCode.INTERNAL_ERROR, "test", extra=original)
         original["key"] = "mutated"
         assert err.extra["key"] == "value"  # copy was made
 
     def test_extra_none_defaults_empty(self):
-        err = AegisError(ErrorCode.INTERNAL_ERROR, "test", extra=None)
+        err = OutsideError(ErrorCode.INTERNAL_ERROR, "test", extra=None)
         assert err.extra == {}
 
     def test_is_exception(self):
-        err = AegisError(ErrorCode.CAPTURE_FATAL, "crash")
+        err = OutsideError(ErrorCode.CAPTURE_FATAL, "crash")
         assert isinstance(err, Exception)
 
     def test_raised_and_caught(self):
-        with pytest.raises(AegisError) as exc_info:
-            raise AegisError(ErrorCode.FORBIDDEN, "nope", status_code=403)
+        with pytest.raises(OutsideError) as exc_info:
+            raise OutsideError(ErrorCode.FORBIDDEN, "nope", status_code=403)
         assert exc_info.value.status_code == 403
 
 

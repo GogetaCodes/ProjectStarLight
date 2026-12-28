@@ -137,7 +137,7 @@ class TestSyslogEnforcer:
     def test_cef_renders_required_fields(self, sample_request) -> None:
         line = _cef(sample_request)
         # CEF prefix + every extension key the SIEM relies on.
-        assert line.startswith("CEF:0|AEGIS|AIFirewall|1.0|DROP|")
+        assert line.startswith("CEF:0|Outside|Outside|1.0|DROP|")
         for token in ("src=10.0.0.5", "dst=8.8.8.8", "spt=54321", "dpt=443",
                       "proto=tcp", "act=DROP", "source=ML"):
             assert token in line
@@ -170,7 +170,7 @@ class TestSyslogEnforcer:
         result = enf.enforce(sample_request)
         assert result.success is True
         assert result.enforced is True
-        assert sent and sent[0].startswith("CEF:0|AEGIS|AIFirewall|1.0|DROP|")
+        assert sent and sent[0].startswith("CEF:0|Outside|Outside|1.0|DROP|")
 
     def test_enforce_returns_failure_when_handler_raises(self, sample_request) -> None:
         enf = SyslogEnforcer.__new__(SyslogEnforcer)

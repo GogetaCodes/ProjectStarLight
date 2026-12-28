@@ -1,6 +1,6 @@
-# AEGIS Firewall — Documentation Index
+# Outside — Documentation Index
 
-> Single entry point for navigating AEGIS Firewall documentation. Files
+> Single entry point for navigating Outside documentation. Files
 > remain in their historical locations to preserve existing cross-links;
 > this index groups them by topic.
 
@@ -87,13 +87,13 @@ date, and verification evidence.
 | [scripts/rem016b_runbook.ps1](../scripts/rem016b_runbook.ps1) | REM-016b — domain-adversarial DANN re-train (2-domain) |
 | [scripts/rem016c_runbook.ps1](../scripts/rem016c_runbook.ps1) | REM-016c — 3-source measurement-invariant DANN (4-domain) |
 | [scripts/rem016_runbook.ps1](../scripts/rem016_runbook.ps1) | REM-016 — Phase II ML re-train |
-| [scripts/aegis.sh](../scripts/aegis.sh) | Top-level operator wrapper |
+| [scripts/outside.sh](../scripts/outside.sh) | Top-level operator wrapper |
 
 ## 8 · Build / CI artefacts (root)
 
 | File | Purpose |
 |------|---------|
-| [AI_FIREWALL_MASTER_PROMPT.md](AI_FIREWALL_MASTER_PROMPT.md) | Original spec / master prompt |
+| [OUTSIDE_MASTER_PROMPT.md](OUTSIDE_MASTER_PROMPT.md) | Original spec / master prompt |
 | [pyproject.toml](../pyproject.toml) | Python project config (pytest, coverage, ruff) |
 | [docker-compose.yml](../docker-compose.yml) + overrides | Container orchestration |
 | [sonar-project.properties](../sonar-project.properties) | SonarQube gate config |

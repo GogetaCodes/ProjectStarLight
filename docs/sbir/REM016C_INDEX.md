@@ -2,7 +2,7 @@
 
 > Eliminate measurement leakage (invariance failure) — Series-A audit pathway.
 
-REM-016c upgrades AEGIS Firewall's threat-classification pipeline from
+REM-016c upgrades Outside's threat-classification pipeline from
 **REM-016b's structural-failure state** (DANN trunk AUC = 0.9998 between
 CIC and UNSW; the trunk learned the dataset *measurement fingerprint*
 rather than threat behaviour) to a 4-domain, measurement-invariant model
@@ -20,7 +20,7 @@ The REM-016b classifier (DANN v3) had memorised *how* CICIDS-2017 was
 captured (CICFlowMeter packet-level, libpcap ns timestamps) versus *how*
 UNSW-NB15 was captured (Argus NetFlow aggregates, µs timestamps). It
 could perfectly distinguish the two even after our domain-adversarial
-trunk projection — meaning at deploy time it would project real Aegis
+trunk projection — meaning at deploy time it would project real Outside
 traffic onto whichever dataset's "measurement style" it most resembled,
 not onto its actual threat class. Customer audits would catch this
 within minutes.
@@ -34,7 +34,7 @@ within minutes.
    dataset-identity shortcut.
 2. **3-source training corpus.** Training mixes 50% labeled CIC + UNSW
    with 25% MAWI 2026 (real internet backbone traces) and 25% locally
-   captured "valuation gold-set" (real Aegis-instrumented traffic). MAWI
+   captured "valuation gold-set" (real Outside-instrumented traffic). MAWI
    and GOLD are *unlabeled* — they teach the discriminator + MK-MMD
    heads what real-world distributions look like, while the threat head
    trains only on the labeled half. A "cleanliness gate" autoencoder
@@ -127,7 +127,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\rem016c_runbook.ps1 -Phase al
 SHA-256 checksums must be operator-supplied:
 
 ```powershell
-docker compose run --rm --no-deps -v "${PWD}:/repo:ro" -v "G:/AI Firewall/TrainingData:/training" backend `
+docker compose run --rm --no-deps -v "${PWD}:/repo:ro" -v "G:/Outside/TrainingData:/training" backend `
   python /repo/scripts/_download_mawi.py `
     --year 2026 --quarter Q1 `
     --out /training/mawi_2026/2026Q1.pcap.gz `
@@ -142,7 +142,7 @@ The structural-failure analysis is in
 [docs/ml/rem016b_dann_mathematical_foundation.md](../ml/rem016b_dann_mathematical_foundation.md)
 §6.2 (Ben-David `d_{\mathcal{H}\Delta\mathcal{H}}` divergence under
 non-shared measurement operators `M_S ≠ M_T`). REM-016c collapses
-`M_S, M_T, M_{MAWI}, M_{GOLD}` onto a single Aegis-native projection
+`M_S, M_T, M_{MAWI}, M_{GOLD}` onto a single Outside-native projection
 via the canonical 35-feature contract, so the residual divergence the
 DANN must align is genuine *behavioural* drift rather than measurement
 artefact.

@@ -1,4 +1,4 @@
-# AEGIS — opt-in LLM overlay (REM-010)
+# Outside — opt-in LLM overlay (REM-010)
 #
 # Adds a host-resident Ollama service that serves Gemma-4 to the backend's
 # narrative generator. NOT included in the default `docker-compose.yml` so
@@ -22,12 +22,12 @@ services:
     # Pinned by digest for SSDLC reproducibility.
     # Tag at pin time: ollama/ollama:0.4.7 (linux/amd64).
     image: ollama/ollama:0.4.7@sha256:feebab67a9e5494a5fd54fa2755e21b05b9c0f61033d093cd58c986aaacde485
-    container_name: aegis-ollama
+    container_name: outside-ollama
     restart: unless-stopped
     # Keep the model server on its own gated network — only the backend
     # service needs to talk to it.
     networks:
-      - aegis-net
+      - outside-net
     # Persist model weights so re-creating the container does not force a
     # 4–8 GB re-download every time. Path mirrors the convention used by
     # `compose.storage.yml` for other on-disk state.
@@ -35,7 +35,7 @@ services:
       - ollama-models:/root/.ollama
     environment:
       # Bind to the container's interface only; never publish 11434 on the
-      # host. Cross-container traffic uses the aegis-net DNS name.
+      # host. Cross-container traffic uses the outside-net DNS name.
       OLLAMA_HOST: "0.0.0.0:11434"
       # Limit GPU memory so a runaway prompt cannot starve the ML ensemble.
       OLLAMA_KEEP_ALIVE: "5m"
@@ -83,4 +83,4 @@ services:
 volumes:
   ollama-models:
     driver: local
-    name: aegis-ollama-models
+    name: outside-ollama-models

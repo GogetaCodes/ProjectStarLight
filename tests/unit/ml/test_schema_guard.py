@@ -8,7 +8,7 @@ Verifies that the canonical schema guard:
   * Tolerates an XGBoost booster that does not expose ``num_features()``.
 
 Discovery context (2026-04-25): the 2026-04-23 production artifacts in
-G:/aegis-data/models reported width=196, demonstrating that this guard is
+G:/outside-data/models reported width=196, demonstrating that this guard is
 the load-bearing safety net that keeps stale-schema artifacts out of
 inference. This test prevents silent regression of that guard.
 """

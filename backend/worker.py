@@ -1,5 +1,5 @@
 """
-AI Firewall — ML Inference Worker (Master Prompt FIX 5)
+Outside — ML Inference Worker (Master Prompt FIX 5)
 
 Redis Streams consumer that drives the ML inference pipeline. Without this
 service the Zero-to-Live Doctrine's "BEGIN LEARNING / BEGIN ANALYZING"
@@ -9,7 +9,7 @@ UI was timing out (the HTTP handler was doing 100× synchronous ML forward
 passes per page load).
 
 This worker:
-  1. Attaches a consumer group (``aegis-ml-workers``) to ``capture:flows``.
+  1. Attaches a consumer group (``outside-ml-workers``) to ``capture:flows``.
   2. Reads flows in bounded batches using XREADGROUP.
   3. Runs the canonical ``MLModelManager.score_flow`` on each.
   4. Caches the result at ``scored:flow:<entry_id>`` with a short TTL so the
@@ -37,11 +37,11 @@ from typing import Any, Dict, List, Optional
 import redis
 from config import settings
 
-logger = logging.getLogger("aegis.worker")
+logger = logging.getLogger("outside.worker")
 
 # ── Tunables ──────────────────────────────────────────────────────────
 STREAM_KEY = "capture:flows"
-GROUP_NAME = "aegis-ml-workers"
+GROUP_NAME = "outside-ml-workers"
 CONSUMER_NAME = os.environ.get("WORKER_CONSUMER_NAME", f"worker-{os.getpid()}")
 BATCH_SIZE = int(os.environ.get("WORKER_BATCH_SIZE", "32"))
 BLOCK_MS = int(os.environ.get("WORKER_BLOCK_MS", "5000"))

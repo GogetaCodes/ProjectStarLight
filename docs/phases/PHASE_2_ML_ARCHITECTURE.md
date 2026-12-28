@@ -1,4 +1,4 @@
-# AI Firewall - Phase 2: ML Models & Threat Detection Architecture
+# Outside - Phase 2: ML Models & Threat Detection Architecture
 
 **Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY**
 

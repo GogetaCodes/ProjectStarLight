@@ -67,7 +67,7 @@ class TestModelManagerGuard:
         # container) we skip the manager-level tests; the contracts-level
         # tests above still cover the partition logic.
         pytest.importorskip("torch")
-        # Avoid touching the real /var/lib/aegis/models in CI.
+        # Avoid touching the real /var/lib/outside/models in CI.
         monkeypatch.setenv("MODEL_CACHE_DIR", str(tmp_path))
         from ml.model_manager import MLModelManager
         return MLModelManager(models_dir=str(tmp_path))

@@ -1,4 +1,4 @@
-# AEGIS bundled signature ruleset — minimal community-style starter set.
+# Outside bundled signature ruleset — minimal community-style starter set.
 #
 # Drop the full Snort Community Rules tarball or Emerging Threats Open
 # .rules files into this directory; SignatureEngine.load_snort_rules_from_directory()

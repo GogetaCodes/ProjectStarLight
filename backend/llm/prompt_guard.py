@@ -1,7 +1,7 @@
 """
 backend/llm/prompt_guard.py
 ===========================
-Prompt-injection guard for the AEGIS LLM narrative generator (BF7).
+Prompt-injection guard for the Outside LLM narrative generator (BF7).
 
 Enforces the boundary promised in the master prompt:
 

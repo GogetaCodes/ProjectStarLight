@@ -20,9 +20,9 @@ audit gate.
 Usage::
 
     docker compose run --rm \\
-      -v G:/aegis-data:/data \\
+      -v G:/outside-data:/data \\
       -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" \\
-      -v "G:/AI Firewall/TrainingData:/training:ro" \\
+      -v "G:/Outside/TrainingData:/training:ro" \\
       -v "${PWD}:/repo:ro" \\
       backend \\
       python /repo/scripts/_silhouette_cross_dataset.py \\

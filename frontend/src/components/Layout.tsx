@@ -48,13 +48,13 @@ const Layout: React.FC<LayoutProps> = ({ children, health }) => {
   React.useEffect(() => {
     const refresh = () => setHasApiKey(!!localStorage.getItem('apiKey'));
     // `storage` fires on changes from OTHER tabs; the custom
-    // `aegis:apikey-changed` event is dispatched from SettingsPage on save
+    // `outside:apikey-changed` event is dispatched from SettingsPage on save
     // so the banner updates instantly in the same tab too.
     window.addEventListener('storage', refresh);
-    window.addEventListener('aegis:apikey-changed', refresh);
+    window.addEventListener('outside:apikey-changed', refresh);
     return () => {
       window.removeEventListener('storage', refresh);
-      window.removeEventListener('aegis:apikey-changed', refresh);
+      window.removeEventListener('outside:apikey-changed', refresh);
     };
   }, []);
 
@@ -68,7 +68,7 @@ const Layout: React.FC<LayoutProps> = ({ children, health }) => {
         <div className="px-5 py-5 flex items-center gap-3 border-b border-slate-800">
           <Shield className="w-8 h-8 text-cyan-400" />
           <div>
-            <h1 className="text-lg font-bold text-white tracking-tight">AI Firewall</h1>
+            <h1 className="text-lg font-bold text-white tracking-tight">Outside</h1>
             <p className="text-[10px] text-slate-500 uppercase tracking-widest">DoD PoC</p>
           </div>
         </div>

@@ -1,4 +1,4 @@
-# AEGIS Firewall — FIPS Cryptographic Scope
+# Outside — FIPS Cryptographic Scope
 
 **Phase:** SBIR Phase II (Kiroba Systems)
 **Applies to:** `backend/utils/fips_crypto.py`, `backend/utils/audit_chain.py`,
@@ -8,7 +8,7 @@ TLS material, Docker secrets envelope, and all at-rest hashing.
 
 ## Honest posture statement
 
-AEGIS Phase I does **not** claim FIPS 140-2/140-3 *validated module* status.
+Outside Phase I does **not** claim FIPS 140-2/140-3 *validated module* status.
 Phase I uses **FIPS-approved algorithms** — AES-256-GCM, SHA-256, HMAC-SHA256,
 and Ed25519 — sourced exclusively from the Python `cryptography` package. The
 OpenSSL provider embedded in the distributed `cryptography` wheels is not

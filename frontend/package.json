@@ -1,5 +1,5 @@
 {
-  "name": "aegis-firewall-frontend",
+  "name": "outside-frontend",
   "version": "1.0.0-phase2",
   "private": true,
   "type": "module",

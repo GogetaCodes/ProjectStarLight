@@ -15,7 +15,7 @@
     rejects any row that doesn't look credibly benign before it reaches training.
 
 .PARAMETER OutDir
-    Output directory for the PCAPs + manifest. Default: G:\aegis-data\valuation_gold_set.
+    Output directory for the PCAPs + manifest. Default: G:\outside-data\valuation_gold_set.
 
 .PARAMETER InterfaceIndex
     Optional **tshark** interface index (run `tshark -D` to list). If omitted,
@@ -38,7 +38,7 @@
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [string]$OutDir = "G:\aegis-data\valuation_gold_set",
+    [string]$OutDir = "G:\outside-data\valuation_gold_set",
     [int]$InterfaceIndex = -1,
     [int]$DurationSeconds = 300,
     [int]$NumSlices = 3

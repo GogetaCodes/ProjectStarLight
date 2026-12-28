@@ -3,9 +3,9 @@ SyslogEnforcer (REM-003).
 
 Forwards each enforcement decision as a structured CEF (Common Event
 Format) message to ``SYSLOG_SERVER:SYSLOG_PORT``. Use this driver when
-the AEGIS appliance sits *next to* — not in line with — an enterprise
+the Outside appliance sits *next to* — not in line with — an enterprise
 firewall (PAN-OS / Fortinet / pfSense) that consumes CEF feeds from
-its SIEM. The kernel datapath is never touched on the AEGIS host.
+its SIEM. The kernel datapath is never touched on the Outside host.
 
 We use the standard library :class:`logging.handlers.SysLogHandler` so
 no third-party dependency is added; the handler is bound once and
@@ -55,8 +55,8 @@ def _cef(request: EnforcementRequest) -> str:
         f"flowKey={esc(request.flow_key)}"
     )
     return (
-        f"CEF:0|AEGIS|AIFirewall|1.0|{esc(request.action)}|"
-        f"AEGIS-{esc(request.action)}-{esc(request.severity)}|"
+        f"CEF:0|Outside|Outside|1.0|{esc(request.action)}|"
+        f"Outside-{esc(request.action)}-{esc(request.severity)}|"
         f"{cef_severity}|{extension}"
     )
 
@@ -86,7 +86,7 @@ class SyslogEnforcer(Enforcer):
 
         # Bind to a dedicated logger so we can tune format/levels without
         # interfering with the rest of the application logger tree.
-        self._cef_logger = logging.getLogger("aegis.enforcement.syslog")
+        self._cef_logger = logging.getLogger("outside.enforcement.syslog")
         self._cef_logger.setLevel(logging.INFO)
         self._cef_logger.addHandler(self._handler)
         self._cef_logger.propagate = False

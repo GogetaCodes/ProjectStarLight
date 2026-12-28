@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Three phases: (1) ARCHIVE the REM-001d run-of-record artefacts to a
-  dated subdirectory under G:/aegis-data/models/_archive/, (2) TRAIN a
+  dated subdirectory under G:/outside-data/models/_archive/, (2) TRAIN a
   fresh combined CIC+UNSW classifier with the REM-014 schema and
   REM-015 OOD-aware ensemble, (3) VALIDATE against both REM-016
   acceptance gates (UNSW held-out macro-F1 >= 0.85 AND REM-013
@@ -68,7 +68,7 @@ param(
 
     [string]$ArchiveSuffix = '2026-04-25-rem001d',
 
-    [string]$ModelsRoot = 'G:/aegis-data/models',
+    [string]$ModelsRoot = 'G:/outside-data/models',
 
     [string]$UnswMount = 'G:/OneDrive_1_4-23-2026/CSV Files'
 )
@@ -112,9 +112,9 @@ function Invoke-Phase-Train {
     Write-Host "Combined CIC+UNSW training run with REM-014 (42-feature + QuantileTransformer) schema."
     Write-Host "Operator command:"
     Write-Host @"
-docker compose run --rm --name aegis-train-rem016 ``
+docker compose run --rm --name outside-train-rem016 ``
   -v ${ModelsRoot}:/data/models ``
-  -v G:/aegis-data:/data ``
+  -v G:/outside-data:/data ``
   -v "${UnswMount}:/unsw-data:ro" ``
   backend ``
   python -m ml.train_models --dataset combined ``
@@ -125,8 +125,8 @@ docker compose run --rm --name aegis-train-rem016 ``
 
     Confirm-Phase 'train'
 
-    docker compose run --rm --name aegis-train-rem016 `
-        -v G:/aegis-data:/data `
+    docker compose run --rm --name outside-train-rem016 `
+        -v G:/outside-data:/data `
         -v "${UnswMount}:/unsw-data:ro" `
         backend `
         python -m ml.train_models --dataset combined `
@@ -137,7 +137,7 @@ docker compose run --rm --name aegis-train-rem016 ``
     if ($LASTEXITCODE -ne 0) {
         throw "Training run exited with code $LASTEXITCODE -- see training-rem016.log."
     }
-    Write-Host "Training complete. Manifest written to G:/aegis-data/models/manifest.json." -ForegroundColor Green
+    Write-Host "Training complete. Manifest written to G:/outside-data/models/manifest.json." -ForegroundColor Green
 }
 
 function Invoke-Phase-Validate {
@@ -153,7 +153,7 @@ function Invoke-Phase-Validate {
     # the backend image's /app is the backend/ subtree, not the repo root.
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     docker compose run --rm --no-deps `
-        -v G:/aegis-data:/data `
+        -v G:/outside-data:/data `
         -v "${UnswMount}:/unsw-data:ro" `
         -v "${repoRoot}:/repo:ro" `
         backend `
@@ -174,7 +174,7 @@ function Invoke-Phase-Validate {
     Write-Host ""
     Write-Host "--- Gate 1 next (UNSW held-out macro-F1) ---" -ForegroundColor Cyan
     Write-Host "Operator command (pending REM-016a -- UNSW held-out evaluator):"
-    Write-Host "  docker compose run --rm -v G:/aegis-data:/data -v `"${UnswMount}:/unsw-data:ro`" backend python /app/scripts/_validate_unsw.py --models-dir /data/models --unsw-dir `"/unsw-data/Training and Testing Sets`""
+    Write-Host "  docker compose run --rm -v G:/outside-data:/data -v `"${UnswMount}:/unsw-data:ro`" backend python /app/scripts/_validate_unsw.py --models-dir /data/models --unsw-dir `"/unsw-data/Training and Testing Sets`""
     Write-Host ""
     Write-Host "Both gates green -> close REM-016 in docs/audit/REMEDIATION_LEDGER.md and bump session marker." -ForegroundColor Green
 }

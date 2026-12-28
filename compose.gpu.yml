@@ -1,5 +1,5 @@
 ---
-# AEGIS AI Firewall — GPU override.
+# Outside — GPU override.
 # Usage: docker compose -f docker-compose.yml -f compose.gpu.yml up -d --wait
 # Requires NVIDIA Container Toolkit on the host.
 #

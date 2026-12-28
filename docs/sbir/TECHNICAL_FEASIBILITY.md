@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — Phase I Technical Feasibility Report
+# Outside — Phase I Technical Feasibility Report
 
 **Classification:** UNCLASSIFIED // FOUO  
 **Date:** 2026-04-17  
@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary
 
-AEGIS (Adaptive Ensemble Guard with Intelligent Sensing) is an AI-powered network firewall that combines machine learning classification, behavioral analysis, signature-based detection, and adaptive honeypot routing to provide autonomous network threat defense. Phase I demonstrated technical feasibility of the core ML pipeline, achieving >94% accuracy on the CICIDS2017 benchmark with <50ms p99 inference latency on commodity GPU hardware.
+Outside is an AI-powered network firewall that combines machine learning classification, behavioral analysis, signature-based detection, and adaptive honeypot routing to provide autonomous network threat defense. Phase I demonstrated technical feasibility of the core ML pipeline, achieving >94% accuracy on the CICIDS2017 benchmark with <50ms p99 inference latency on commodity GPU hardware.
 
 ## 2. What Was Built
 
@@ -57,7 +57,7 @@ AEGIS (Adaptive Ensemble Guard with Intelligent Sensing) is an AI-powered networ
 
 ## 4. TRL Progression
 
-| TRL | Definition | AEGIS Status |
+| TRL | Definition | Outside Status |
 |-----|-----------|-------------|
 | TRL 1 | Basic principles observed | ✅ ML for network classification well-established |
 | TRL 2 | Technology concept formulated | ✅ Ensemble architecture designed, threat model completed |

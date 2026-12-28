@@ -1,7 +1,7 @@
 # REM-016b — Mathematical Foundations of the Domain-Adversarial Threat Classifier
 
 **Document scope.** This file is the canonical mathematical reference for the
-Aegis AI Firewall's REM-016b deliverable: the domain-adversarial neural
+Outside's REM-016b deliverable: the domain-adversarial neural
 network (DANN) that replaces the XGBoost threat classifier on the
 cross-dataset generalisation path. Two layers of exposition are provided
 side-by-side throughout:
@@ -531,13 +531,13 @@ The structural failure analysis in §6.2 implies that no further
 architectural or hyper-parameter change to the DANN will close the gap.
 The principled fix is **shared-instrumentation feature extraction**:
 re-derive features from the original CIC and UNSW PCAP captures using
-the Aegis-native [`metadata_extractor`](../../backend/capture/metadata_extractor.py),
-producing $X^S_{\textrm{Aegis}} \sim M_{\textrm{Aegis}} \otimes \textrm{behaviour}_S$
-and $X^T_{\textrm{Aegis}} \sim M_{\textrm{Aegis}} \otimes \textrm{behaviour}_T$.
+the Outside-native [`metadata_extractor`](../../backend/capture/metadata_extractor.py),
+producing $X^S_{\textrm{Outside}} \sim M_{\textrm{Outside}} \otimes \textrm{behaviour}_S$
+and $X^T_{\textrm{Outside}} \sim M_{\textrm{Outside}} \otimes \textrm{behaviour}_T$.
 
-Under shared instrumentation, $M_S = M_T = M_{\textrm{Aegis}}$ by
+Under shared instrumentation, $M_S = M_T = M_{\textrm{Outside}}$ by
 construction, and the residual divergence
-$d_{\mathcal{H}\Delta\mathcal{H}}(\mathcal{P}^{\textrm{Aegis}}_S, \mathcal{P}^{\textrm{Aegis}}_T)$
+$d_{\mathcal{H}\Delta\mathcal{H}}(\mathcal{P}^{\textrm{Outside}}_S, \mathcal{P}^{\textrm{Outside}}_T)$
 reflects only true behavioural differences (different attack types,
 different network topologies) — and *these* are the differences a DANN
 can actually align.

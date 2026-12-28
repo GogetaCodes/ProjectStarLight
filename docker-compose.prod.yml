@@ -8,7 +8,7 @@
 #     at line rate (not just the container veth). Required for any meaningful
 #     packet capture in production.
 #   - Points the capture service at Redis via 127.0.0.1 (host-net namespace)
-#     instead of the bridge DNS name, since host mode bypasses `aegis-net`.
+#     instead of the bridge DNS name, since host mode bypasses `outside-net`.
 #
 # DO NOT use this override on Docker Desktop for Windows or macOS — host
 # networking is a Linux-kernel feature; on Desktop it silently maps to the

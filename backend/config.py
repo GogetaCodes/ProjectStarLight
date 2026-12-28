@@ -1,5 +1,5 @@
 """
-Configuration management for AI Firewall backend.
+Configuration management for Outside backend.
 Handles GPU detection, database setup, API config.
 """
 import logging
@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # InfluxDB (time-series metrics)
     INFLUX_URL: str = os.getenv("INFLUX_URL", "http://localhost:8086")
     INFLUX_ORG: str = os.getenv("INFLUX_ORG", "primary")
-    INFLUX_BUCKET: str = os.getenv("INFLUX_BUCKET", "aifirewall_metrics")
+    INFLUX_BUCKET: str = os.getenv("INFLUX_BUCKET", "outside_metrics")
     INFLUX_TOKEN: str = os.getenv("INFLUX_TOKEN", "")
 
     # Redis — no hardcoded credentials; must be provided via environment

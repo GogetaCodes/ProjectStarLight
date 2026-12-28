@@ -7,10 +7,10 @@ partly learning capture-environment artifacts rather than malicious vs
 benign behaviour — i.e. the lab-bias gap diagnosed in REM-001d
 (cross-dataset macro-F1 = 0.4845).
 
-Usage (inside aegis-backend container):
+Usage (inside outside-backend container):
 
     docker compose run --rm \
-      -v G:/aegis-data:/data \
+      -v G:/outside-data:/data \
       -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" \
       backend \
       python /app/scripts/_adversarial_validation.py \

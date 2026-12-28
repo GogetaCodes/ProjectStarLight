@@ -1,7 +1,7 @@
 """
 backend/ml/contracts.py
 =======================
-Canonical ML contracts for AEGIS Firewall (BF3 / PF-5).
+Canonical ML contracts for Outside (BF3 / PF-5).
 
 This module is the **single source of truth** for the threat-class
 enumeration, the CICIDS2017 label -> class-id mapping used by the

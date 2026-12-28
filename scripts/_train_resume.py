@@ -1,6 +1,6 @@
 """Resume training from where the autoencoder left off.
 
-Autoencoder is already saved to /var/lib/aegis/models/anomaly_detector/.
+Autoencoder is already saved to /var/lib/outside/models/anomaly_detector/.
 Just train the threat classifier + payload analyzer.
 """
 import json
@@ -19,8 +19,8 @@ logging.basicConfig(
 
 from ml.training_pipeline import ModelTrainingPipeline  # type: ignore
 
-OUT = "/var/lib/aegis/models"
-CSV = "/var/lib/aegis/models/_cicids2017_merged.csv"
+OUT = "/var/lib/outside/models"
+CSV = "/var/lib/outside/models/_cicids2017_merged.csv"
 
 pipeline = ModelTrainingPipeline(dataset_dir="/tmp", output_dir=OUT)
 start = time.time()

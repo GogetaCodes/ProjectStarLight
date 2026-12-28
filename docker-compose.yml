@@ -1,5 +1,5 @@
 ---
-name: aegis-firewall
+name: outside
 
 secrets:
   db_password: { file: ./.secrets/db_password }
@@ -11,7 +11,7 @@ secrets:
   llm_manifest_signing_key: { file: ./.secrets/llm_manifest_signing_key }
 
 networks:
-  aegis-net: { driver: bridge }
+  outside-net: { driver: bridge }
 
 volumes:
   postgres_data: {}
@@ -25,26 +25,26 @@ services:
   postgres:
     image: postgres:15-alpine
     restart: unless-stopped
-    container_name: aegis-postgres
+    container_name: outside-postgres
     environment:
-      POSTGRES_DB: aegis
-      POSTGRES_USER: aegis
+      POSTGRES_DB: outside
+      POSTGRES_USER: outside
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
     secrets: [db_password]
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aegis -d aegis"]
+      test: ["CMD-SHELL", "pg_isready -U outside -d outside"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 20s
-    networks: [aegis-net]
+    networks: [outside-net]
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    container_name: aegis-redis
+    container_name: outside-redis
     command:
       - sh
       - -c
@@ -60,19 +60,19 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
-    networks: [aegis-net]
+    networks: [outside-net]
 
   influxdb:
     image: influxdb:2.7-alpine
     restart: unless-stopped
-    container_name: aegis-influxdb
+    container_name: outside-influxdb
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup
       DOCKER_INFLUXDB_INIT_USERNAME: admin
       DOCKER_INFLUXDB_INIT_PASSWORD_FILE: /run/secrets/influx_password
       DOCKER_INFLUXDB_INIT_ADMIN_TOKEN_FILE: /run/secrets/influx_token
-      DOCKER_INFLUXDB_INIT_ORG: aegis
-      DOCKER_INFLUXDB_INIT_BUCKET: aegis_metrics
+      DOCKER_INFLUXDB_INIT_ORG: outside
+      DOCKER_INFLUXDB_INIT_BUCKET: outside_metrics
       DOCKER_INFLUXDB_INIT_RETENTION: 30d
     secrets: [influx_password, influx_token]
     volumes:
@@ -84,11 +84,11 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
-    networks: [aegis-net]
+    networks: [outside-net]
 
   influx-init:
     image: influxdb:2.7-alpine
-    container_name: aegis-influx-init
+    container_name: outside-influx-init
     depends_on:
       influxdb: { condition: service_healthy }
     secrets: [influx_token]
@@ -98,20 +98,20 @@ services:
       - |
         set -eu
         TOKEN="$$(cat /run/secrets/influx_token)"
-        influx bucket list --host http://influxdb:8086 --org aegis --token "$$TOKEN" | grep -q aegis_metrics
+        influx bucket list --host http://influxdb:8086 --org outside --token "$$TOKEN" | grep -q outside_metrics
         echo "influx-init: bucket ready"
-    networks: [aegis-net]
+    networks: [outside-net]
     restart: "no"
 
   backend:
     build:
       context: .
       dockerfile: Dockerfile.backend
-    image: aegis-backend:latest
+    image: outside-backend:latest
     restart: unless-stopped
-    container_name: aegis-backend
+    container_name: outside-backend
     environment:
-      AEGIS_ENV: ${AEGIS_ENV:-production}
+      OUTSIDE_ENV: ${OUTSIDE_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
@@ -119,16 +119,16 @@ services:
       INFLUX_TOKEN_FILE: /run/secrets/influx_token
       AUDIT_SIGNING_KEY_FILE: /run/secrets/audit_signing_key
       LLM_MANIFEST_SIGNING_KEY_FILE: /run/secrets/llm_manifest_signing_key
-      DATABASE_URL: postgresql://aegis@postgres:5432/aegis
+      DATABASE_URL: postgresql://outside@postgres:5432/outside
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: aegis
-      POSTGRES_DB: aegis
+      POSTGRES_USER: outside
+      POSTGRES_DB: outside
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       INFLUX_URL: http://influxdb:8086
-      INFLUX_ORG: aegis
-      INFLUX_BUCKET: aegis_metrics
+      INFLUX_ORG: outside
+      INFLUX_BUCKET: outside_metrics
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       GPU_ENABLED: "${GPU_ENABLED:-true}"
       GPU_DEVICE_ID: "${GPU_DEVICE_ID:-0}"
@@ -137,8 +137,8 @@ services:
       # block below; setting it explicitly to "all" silently overrides
       # the count: 1 reservation and exposes every host GPU.
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-      MODEL_CACHE_DIR: /var/lib/aegis/models
-      AUDIT_LOG_DIR: /var/log/aegis/audit
+      MODEL_CACHE_DIR: /var/lib/outside/models
+      AUDIT_LOG_DIR: /var/log/outside/audit
       # LLM (Gemma 4) — host-resident Ollama server. Override the URL if
       # Ollama runs elsewhere. host.docker.internal works on Docker Desktop
       # (Windows/macOS) and via extra_hosts below on Linux.
@@ -166,8 +166,8 @@ services:
       - audit_signing_key
       - llm_manifest_signing_key
     volumes:
-      - model_cache:/var/lib/aegis/models
-      - audit_logs:/var/log/aegis/audit
+      - model_cache:/var/lib/outside/models
+      - audit_logs:/var/log/outside/audit
     ports:
       - "127.0.0.1:8000:8000"
     # Expose the host NVIDIA GPU to the backend. Requires the NVIDIA
@@ -191,7 +191,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 90s
-    networks: [aegis-net]
+    networks: [outside-net]
     security_opt: ["no-new-privileges:true"]
     # REM-003: enforcement layer needs CAP_NET_ADMIN to manage netfilter
     # rules via pyroute2 when ENFORCEMENT_MODE=inline. The default mode
@@ -211,31 +211,31 @@ services:
     # Reuses the image built by the `backend` service (same Dockerfile.backend).
     # Declaring `build:` here too would make `docker compose build` produce
     # the same image twice. Image tag below is what `backend` stamps.
-    image: aegis-backend:latest
+    image: outside-backend:latest
     restart: unless-stopped
-    container_name: aegis-worker
+    container_name: outside-worker
     command: ["python", "-u", "worker.py"]
     environment:
-      AEGIS_ENV: ${AEGIS_ENV:-production}
+      OUTSIDE_ENV: ${OUTSIDE_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       API_KEY_FILE: /run/secrets/api_key
       AUDIT_SIGNING_KEY_FILE: /run/secrets/audit_signing_key
       LLM_MANIFEST_SIGNING_KEY_FILE: /run/secrets/llm_manifest_signing_key
-      DATABASE_URL: postgresql://aegis@postgres:5432/aegis
+      DATABASE_URL: postgresql://outside@postgres:5432/outside
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: aegis
-      POSTGRES_DB: aegis
+      POSTGRES_USER: outside
+      POSTGRES_DB: outside
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       # GPU off by default for the worker — the backend holds the GPU
       # context; workers run on CPU to avoid CUDA contention. Flip to
       # true + add deploy.resources below if you need GPU inference.
       GPU_ENABLED: "false"
-      MODEL_CACHE_DIR: /var/lib/aegis/models
-      AUDIT_LOG_DIR: /var/log/aegis/audit
+      MODEL_CACHE_DIR: /var/lib/outside/models
+      AUDIT_LOG_DIR: /var/log/outside/audit
       WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-32}
       WORKER_BLOCK_MS: ${WORKER_BLOCK_MS:-5000}
     env_file:
@@ -247,8 +247,8 @@ services:
       - audit_signing_key
       - llm_manifest_signing_key
     volumes:
-      - model_cache:/var/lib/aegis/models
-      - audit_logs:/var/log/aegis/audit
+      - model_cache:/var/lib/outside/models
+      - audit_logs:/var/log/outside/audit
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -259,7 +259,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-    networks: [aegis-net]
+    networks: [outside-net]
     security_opt: ["no-new-privileges:true"]
     # REM-003: the worker is the canonical site of decide()+enforce() per
     # scored flow. Inline mode therefore needs CAP_NET_ADMIN here too;
@@ -274,9 +274,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.capture
-    image: aegis-capture:latest
+    image: outside-capture:latest
     restart: unless-stopped
-    container_name: aegis-capture
+    container_name: outside-capture
     # NOTE: On Docker Desktop (Windows/macOS), bridge-mode capture only sees
     # 172.18.x veth traffic. For real LAN capture, run `backend/capture_service.py`
     # on the host (see docs/ml/ for setup). This service is therefore gated behind
@@ -292,7 +292,7 @@ services:
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       CAPTURE_INTERFACE: ${CAPTURE_INTERFACE:-eth0}
       GPU_ENABLED: "false"
-    networks: [aegis-net]
+    networks: [outside-net]
     secrets: [redis_password]
     depends_on:
       redis: { condition: service_healthy }
@@ -312,9 +312,9 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE: ${VITE_API_BASE-}
-    image: aegis-frontend:latest
+    image: outside-frontend:latest
     restart: unless-stopped
-    container_name: aegis-frontend
+    container_name: outside-frontend
     ports:
       - "127.0.0.1:3000:8080"
     depends_on:
@@ -325,5 +325,5 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
-    networks: [aegis-net]
+    networks: [outside-net]
     security_opt: ["no-new-privileges:true"]

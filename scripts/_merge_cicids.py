@@ -2,10 +2,10 @@
 Merge all 8 CICIDS2017 CSV files into one balanced dataset.
 - Caps BENIGN at 25,000 rows (prevents Monday's 530K from dominating)
 - Takes ALL attack rows from every file (most have < 10,000 per type)
-- Writes merged CSV to /var/lib/aegis/models/_cicids2017_merged.csv
+- Writes merged CSV to /var/lib/outside/models/_cicids2017_merged.csv
 
 Run inside the backend container:
-  docker exec aegis-backend python /app/_merge_cicids.py
+  docker exec outside-backend python /app/_merge_cicids.py
 """
 import os, sys, logging
 import pandas as pd
@@ -15,7 +15,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
 CSV_DIR     = "/tmp/cicids"
-OUTPUT_CSV  = "/var/lib/aegis/models/_cicids2017_merged.csv"
+OUTPUT_CSV  = "/var/lib/outside/models/_cicids2017_merged.csv"
 BENIGN_CAP  = 25_000   # max BENIGN rows total
 
 LABEL_TO_CLASS_ID = {

@@ -4,8 +4,8 @@ logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)-7s %(name)s: 
 
 from ml.training_pipeline import ModelTrainingPipeline  # type: ignore
 
-OUT = "/var/lib/aegis/models"
-CSV = "/var/lib/aegis/models/_cicids2017_merged.csv"
+OUT = "/var/lib/outside/models"
+CSV = "/var/lib/outside/models/_cicids2017_merged.csv"
 
 pipeline = ModelTrainingPipeline(dataset_dir="/tmp", output_dir=OUT)
 start = time.time()

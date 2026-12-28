@@ -1476,7 +1476,7 @@ class ModelTrainingPipeline:
     def generate_training_report(self):
         """Generate training report."""
         report = f"""
-        AI FIREWALL - PHASE 2 TRAINING REPORT
+        OUTSIDE - PHASE 2 TRAINING REPORT
         =====================================
         Date: {pd.Timestamp.now().isoformat()}
         Device: {self.device}

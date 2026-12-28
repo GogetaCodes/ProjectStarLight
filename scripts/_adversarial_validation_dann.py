@@ -8,10 +8,10 @@ trains a RandomForest probe on (representation, source) pairs. If the
 probe's held-out AUC is < 0.65, the trunk has succeeded in erasing
 dataset identity from the feature space -- REM-016b Gate 2 passes.
 
-Usage (inside aegis-backend container)::
+Usage (inside outside-backend container)::
 
     docker compose run --rm \\
-      -v G:/aegis-data:/data \\
+      -v G:/outside-data:/data \\
       -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" \\
       -v "${PWD}:/repo:ro" \\
       backend \\

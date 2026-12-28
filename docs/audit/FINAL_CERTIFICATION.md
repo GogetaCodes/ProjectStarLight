@@ -1,5 +1,5 @@
 # CODE REMEDIATION CERTIFICATION REPORT
-# AI Firewall — SBIR Phase I Hardening (BF1–BF8)
+# Outside — SBIR Phase I Hardening (BF1–BF8)
 
 ---
 

@@ -5,10 +5,10 @@ the canonical 42-feature projections + QuantileTransformer alignment,
 then attaches a domain label vector (0=CIC, 1=UNSW) and trains the
 DANN end-to-end.
 
-Usage (inside aegis-backend container)::
+Usage (inside outside-backend container)::
 
     docker compose run --rm \\
-      -v G:/aegis-data:/data \\
+      -v G:/outside-data:/data \\
       -v "G:/OneDrive_1_4-23-2026/CSV Files:/unsw-data:ro" \\
       -v "${PWD}:/repo:ro" \\
       backend \\

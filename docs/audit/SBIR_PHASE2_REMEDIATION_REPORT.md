@@ -9,7 +9,7 @@
 
 ## Executive Summary
 
-This report documents systematic code-level remediation on the AI Firewall prototype.
+This report documents systematic code-level remediation on the Outside prototype.
 27 code findings were identified across 4 analysis lenses; all Critical and High
 findings have been resolved. The remediation improved the security posture of the
 code and established the infrastructure patterns required for Phase II.

@@ -214,7 +214,7 @@ class AuditChainSigner:
     def _load_from_path() -> Optional[Ed25519PrivateKey]:
         # Accept either AUDIT_SIGNING_KEY_PATH (explicit path) or
         # AUDIT_SIGNING_KEY_FILE (Docker secret convention used elsewhere
-        # in AEGIS: <VAR>_FILE points at /run/secrets/<name>).
+        # in Outside: <VAR>_FILE points at /run/secrets/<name>).
         path = os.environ.get("AUDIT_SIGNING_KEY_PATH") or os.environ.get(
             "AUDIT_SIGNING_KEY_FILE"
         )

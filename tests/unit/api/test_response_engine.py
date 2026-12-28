@@ -1,5 +1,5 @@
 """
-Unit tests for the AEGIS Adaptive Response Engine.
+Unit tests for the Outside Adaptive Response Engine.
 Tests: decision hierarchy, fail-closed behavior, policy rules, honeypot routing,
        threat-intel overrides, severity mapping, statistics.
 """

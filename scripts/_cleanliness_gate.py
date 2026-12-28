@@ -16,10 +16,10 @@ Usage::
 
     # Train AE on CIC benign + score+gate MAWI parquet
     python scripts/_cleanliness_gate.py \\
-        --cic-csv  G:/aegis-data/datasets/cicids2017/_cicids2017_merged.csv \\
+        --cic-csv  G:/outside-data/datasets/cicids2017/_cicids2017_merged.csv \\
         --in-parquet  TrainingData/_canonical/mawi_2026.parquet \\
         --out-parquet TrainingData/_canonical/mawi_2026.gated.parquet \\
-        --scaler-pkl  G:/aegis-data/models/pipeline_scaler.pkl
+        --scaler-pkl  G:/outside-data/models/pipeline_scaler.pkl
 
 If ``--scaler-pkl`` is provided we use the existing QuantileTransformer so
 the gate operates in the same feature space the DANN will see; otherwise

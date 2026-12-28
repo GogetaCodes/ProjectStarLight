@@ -1,5 +1,5 @@
 """
-AEGIS Adaptive Response Engine.
+Outside Adaptive Response Engine.
 
 Determines and enforces response actions based on ML classification results,
 threat intelligence correlation, and configured policy. Implements fail-closed

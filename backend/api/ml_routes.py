@@ -446,7 +446,7 @@ def _get_training_lock():
 
 
 def _training_data_path() -> str:
-    cache_dir = os.environ.get("MODEL_CACHE_DIR", "/var/lib/aegis/models")
+    cache_dir = os.environ.get("MODEL_CACHE_DIR", "/var/lib/outside/models")
     td_dir = os.path.join(cache_dir, "training_data")
     os.makedirs(td_dir, exist_ok=True)
     return os.path.join(td_dir, "labeled_flows.jsonl")
@@ -587,7 +587,7 @@ def _build_rule_hint(flow: FlowAnalysisRequest, label: str, action: str) -> Dict
     suricata = (
         f'{suricata_action} {proto.lower()} {flow.src_ip} any -> '
         f'{flow.dst_ip} {flow.dst_port} '
-        f'(msg:"AEGIS {label} suggestion"; sid:1000000; rev:1;)'
+        f'(msg:"Outside {label} suggestion"; sid:1000000; rev:1;)'
     )
     return {
         "action": action_verb,
@@ -852,7 +852,7 @@ class ProposeClassResponse(BaseModel):
     existing_taxonomy: List[str]
     requires_human_approval: bool = True
     notice: str = (
-        "AEGIS does not modify the canonical threat taxonomy autonomously. "
+        "Outside does not modify the canonical threat taxonomy autonomously. "
         "Approving a proposal is a human-in-the-loop workflow: append the new "
         "class to backend/ml/contracts.py::THREAT_CLASSES, retrain, and bump "
         "the model artifact version."

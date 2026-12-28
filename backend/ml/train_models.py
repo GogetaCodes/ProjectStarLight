@@ -12,17 +12,17 @@ Supported --dataset modes:
     remains as the unsupervised baseline).
 
 Run (inside the backend container, GPU override active):
-    docker exec -it aegis-backend python -m ml.train_models \
+    docker exec -it outside-backend python -m ml.train_models \
         --dataset unsw-nb15 \
         --data-dir /data/unsw-nb15 \
-        --output-dir /var/lib/aegis/models
+        --output-dir /var/lib/outside/models
 
 Or on the host (G:\\ drive layout):
     python -m backend.ml.train_models \
         --dataset combined \
-        --cic-dir  "G:/aegis-data/datasets/cicids2017" \
-        --unsw-dir "G:/aegis-data/datasets/unsw-nb15" \
-        --output-dir "G:/aegis-data/models"
+        --cic-dir  "G:/outside-data/datasets/cicids2017" \
+        --unsw-dir "G:/outside-data/datasets/unsw-nb15" \
+        --output-dir "G:/outside-data/models"
 """
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--output-dir",
-        default=os.environ.get("MODEL_CACHE_DIR", "/var/lib/aegis/models"),
+        default=os.environ.get("MODEL_CACHE_DIR", "/var/lib/outside/models"),
         help="Where to write trained model artifacts.",
     )
     parser.add_argument(

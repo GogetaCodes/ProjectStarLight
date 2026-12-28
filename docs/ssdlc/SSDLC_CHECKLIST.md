@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — SSDLC Phase Gate Checklist
+# Outside — SSDLC Phase Gate Checklist
 
 **Aligned with:** NIST SP 800-218 (SSDF), OWASP SAMM, DoD CMMC Level 2  
 

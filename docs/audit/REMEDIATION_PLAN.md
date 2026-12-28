@@ -1,7 +1,7 @@
-# AEGIS Remediation Plan — 2026-04-25
+# Outside Remediation Plan — 2026-04-25
 
-**Scope:** Comprehensive technical audit of the AEGIS AI Firewall codebase against
-the production-readiness criteria in `docs/AI_FIREWALL_MASTER_PROMPT.md`.
+**Scope:** Comprehensive technical audit of the Outside codebase against
+the production-readiness criteria in `docs/OUTSIDE_MASTER_PROMPT.md`.
 
 **Method:** Direct read of `backend/`, `frontend/`, `tests/`, `docker-compose.yml`,
 `coverage.xml`. No claim below is made without a file:line citation.
@@ -13,7 +13,7 @@ decisions in memory only, no `iptables`/`nftables`/`netfilter` call ever runs;
 and (b) the single call site that *would* wire ML decisions into flow records is
 **broken at runtime** (wrong kwargs + dict access on a dataclass) and the
 exception is swallowed by a bare `except`. Net effect: the `response_action`
-field on every analysed flow is silently `None`. Until both are fixed, AEGIS is a
+field on every analysed flow is silently `None`. Until both are fixed, Outside is a
 **threat-detection** product, not a **firewall**.
 
 ---
@@ -26,7 +26,7 @@ field on every analysed flow is silently `None`. Until both are fixed, AEGIS is 
 | CICIDS 78→46 projection | ✅ Implemented | [`backend/ml/training_pipeline.py`](backend/ml/training_pipeline.py#L30-L103) `_cicids_to_canonical()` |
 | Operator trust multiplier (1.0×–10.0×) | ✅ Implemented | [`backend/ml/training_pipeline.py`](backend/ml/training_pipeline.py#L412-L520) `_merge_operator_labeled_rows` |
 | `get_model_manager()` singleton | ✅ Double-checked locking | [`backend/ml/model_manager.py`](backend/ml/model_manager.py#L856-L887) |
-| Trained model artifacts on disk | ❌ **None** | `G:/aegis-data/models`, `/var/lib/aegis/models` — empty |
+| Trained model artifacts on disk | ❌ **None** | `G:/outside-data/models`, `/var/lib/outside/models` — empty |
 | `MINIMUM_SAMPLES_PER_CLASS` guard | ❌ Missing | n/a |
 | XGBoost hparams | ⚠️ **README/code drift** | README says `max_depth=10, lr=0.05`; CICIDS path in [`threat_classifier.py`](backend/ml/threat_classifier.py#L78-L90) defaults to `max_depth=8, lr=0.1`. UNSW path in [`training_pipeline.py`](backend/ml/training_pipeline.py#L587-L596) matches README. |
 | Scapy `sniff()` capture | ✅ Works, ⚠️ slow | [`packet_capture.py`](backend/capture/packet_capture.py#L318-L329) — synchronous Python, ~1–5 kpps ceiling |
@@ -57,7 +57,7 @@ field on every analysed flow is silently `None`. Until both are fixed, AEGIS is 
 returned to the UI (`suggested_rule.iptables`, `suggested_rule.suricata`), not
 executed. `ResponseEngine._record()`
 ([`response/engine.py`](backend/response/engine.py#L381-L387)) appends to an
-in-memory bounded list. The product positioning ("AEGIS enforces inline OR feeds
+in-memory bounded list. The product positioning ("Outside enforces inline OR feeds
 intel to PA/Fortinet") is currently **unbacked by code**.
 
 **Fix.** Add a pluggable `Enforcer` abstraction with three concrete drivers,
@@ -66,7 +66,7 @@ selected by `ENFORCEMENT_MODE` in `backend/config.py`:
 1. `monitor_only` — current behaviour (record only). Default for tests/dev.
 2. `inline` — Linux netfilter via `pyroute2.IPRoute()` or `python-iptables`
    (avoid `subprocess` to clear Bandit B602/B603/B607). Maintain a TTL'd
-   nftables set `aegis_blocked_v4` so rules auto-expire after
+   nftables set `outside_blocked_v4` so rules auto-expire after
    `IPTABLES_AUTO_EXPIRE` seconds. Required caps: `NET_ADMIN` on `backend`
    (today only `capture-service` has it — `docker-compose.yml` line 280).
 3. `integration` — CEF-formatted UDP/514 syslog to PA/Fortinet/QRadar,
@@ -153,7 +153,7 @@ THREAT_INTEL / ML / FAIL_CLOSED).
 `backend/ml/threat_classifier.py`, `backend/ml/model_manager.py`.
 
 **Issue.** No `pipeline_scaler.pkl`, `threat_classifier.json`, or
-`anomaly_detector/` exist in `G:/aegis-data/models` or `/var/lib/aegis/models`.
+`anomaly_detector/` exist in `G:/outside-data/models` or `/var/lib/outside/models`.
 `/readyz` therefore returns 503 by design.
 
 **Sub-issue 3a — README/code hparam drift.** README claims XGBoost
@@ -213,8 +213,8 @@ multi-hour GPU job and the operator should babysit it. The exact command
 # Single-stage CICIDS2017 (current run-of-record)
 python -m backend.ml.train_models `
   --dataset cicids2017 `
-  --cic-dir "G:/aegis-data/datasets/cicids2017" `
-  --output-dir "G:/aegis-data/models" `
+  --cic-dir "G:/outside-data/datasets/cicids2017" `
+  --output-dir "G:/outside-data/models" `
   2>&1 | Tee-Object -FilePath "docs/ml/training_log_$((Get-Date).ToString('yyyyMMdd_HHmm')).txt"
 ```
 

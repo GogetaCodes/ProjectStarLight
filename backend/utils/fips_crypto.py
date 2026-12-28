@@ -1,5 +1,5 @@
 """
-AEGIS FIPS 140-2 Cryptographic Compliance Module.
+Outside FIPS 140-2 Cryptographic Compliance Module.
 
 Provides FIPS-approved cryptographic primitives and a runtime audit
 that reports all cryptographic operations used across the codebase.
@@ -176,7 +176,7 @@ _PROHIBITED_ALGORITHMS = {
 
 def fips_audit_report() -> dict:
     """
-    Generate a FIPS 140-2 compliance audit report for the AEGIS system.
+    Generate a FIPS 140-2 compliance audit report for the Outside system.
 
     Returns a dict with:
     - approved_algorithms: list of FIPS-approved algorithms in use

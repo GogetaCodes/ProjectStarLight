@@ -6,7 +6,7 @@ Canonical LLM subsystem contracts (BF7).
 This module is the **sole** source of:
 
 * :class:`ThreatContext` — the sanitized dataclass boundary between the
-  AEGIS detection pipeline and the LLM prompt. No attacker-controlled
+  Outside detection pipeline and the LLM prompt. No attacker-controlled
   raw bytes (packet payloads, DNS names, HTTP headers, User-Agent
   strings) ever cross this boundary unescaped. See
   :mod:`backend.llm.prompt_guard` for the enforcement logic.

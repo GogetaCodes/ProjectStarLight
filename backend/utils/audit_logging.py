@@ -4,9 +4,9 @@ backend/utils/audit_logging.py
 NIST AU-2, AU-3, AU-12 compliant audit logging.
 
 BF2 hardening:
-* Default log directory is /var/log/aegis/audit (env override:
+* Default log directory is /var/log/outside/audit (env override:
   ``AUDIT_LOG_DIR``), not /tmp. The file write MUST succeed â€” if it
-  fails we raise AegisError(AUDIT_WRITE_FAILED) rather than silently
+  fails we raise OutsideError(AUDIT_WRITE_FAILED) rather than silently
   drop the event.
 * Optional dual-write to the Postgres ``audit_logs`` table is
   fire-and-forget: a DB failure is logged but does not take down the
@@ -27,13 +27,13 @@ from typing import Any, Callable, Dict, Optional
 
 from pythonjsonlogger import jsonlogger
 from utils.audit_chain import GENESIS_HASH, chain_event
-from utils.errors import AegisError, ErrorCode
+from utils.errors import OutsideError, ErrorCode
 
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
 
-_DEFAULT_LOG_DIR = "/var/log/aegis/audit"
+_DEFAULT_LOG_DIR = "/var/log/outside/audit"
 _LOG_DIR = os.environ.get("AUDIT_LOG_DIR") or os.environ.get("LOG_DIR") or _DEFAULT_LOG_DIR
 _LOG_FILE = os.path.join(_LOG_DIR, "audit.log")
 _CHAIN_HEAD_FILE = _LOG_FILE + ".chain_head"
@@ -141,7 +141,7 @@ def _emit(event: Dict[str, Any]) -> None:
         except OSError as exc:
             # File-write failure is a hard failure. The audit trail must not be
             # silently lost.
-            raise AegisError(
+            raise OutsideError(
                 ErrorCode.AUDIT_WRITE_FAILED,
                 f"audit log file write failed: {exc}",
                 status_code=500,

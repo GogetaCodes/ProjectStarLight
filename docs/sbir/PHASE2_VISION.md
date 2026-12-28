@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — Phase II Development Roadmap
+# Outside — Phase II Development Roadmap
 
 **Classification:** UNCLASSIFIED // FOUO  
 **Date:** 2026-04-17  
@@ -7,7 +7,7 @@
 
 ## 1. Phase II Objective
 
-Advance AEGIS from TRL 4 (laboratory validation) to TRL 6 (system prototype in relevant environment) by deploying a fully operational AI-powered network firewall on a live enterprise network segment with real-time threat classification, adaptive response, honeypot intelligence gathering, and FIPS 140-2 compliant cryptography.
+Advance Outside from TRL 4 (laboratory validation) to TRL 6 (system prototype in relevant environment) by deploying a fully operational AI-powered network firewall on a live enterprise network segment with real-time threat classification, adaptive response, honeypot intelligence gathering, and FIPS 140-2 compliant cryptography.
 
 ## 2. Development Milestones
 

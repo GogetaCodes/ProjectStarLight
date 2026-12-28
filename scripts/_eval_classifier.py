@@ -3,7 +3,7 @@ Standalone evaluation script — reproduces the exact held-out 20% test split
 from the training pipeline and prints per-class precision/recall/F1.
 
 Run inside the backend container:
-  docker exec aegis-backend python /app/_eval_classifier.py
+  docker exec outside-backend python /app/_eval_classifier.py
 """
 import os, sys, logging
 import numpy as np
@@ -16,7 +16,7 @@ from sklearn.metrics import classification_report, f1_score, confusion_matrix
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
-MODEL_DIR   = "/var/lib/aegis/models"
+MODEL_DIR   = "/var/lib/outside/models"
 CSV_PATH    = os.path.join(MODEL_DIR, "_cicids2017_merged.csv")
 CLF_PATH    = os.path.join(MODEL_DIR, "threat_classifier.json")
 SCALER_PATH = os.path.join(MODEL_DIR, "pipeline_scaler.pkl")

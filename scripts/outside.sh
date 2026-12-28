@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# AEGIS AI Firewall — operator CLI.
+# Outside — operator CLI.
 # Zero-to-Live wrapper around docker compose.
 
 set -eu
@@ -8,28 +8,28 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 COMPOSE_FILES="-f docker-compose.yml"
-if [ "${AEGIS_GPU:-0}" = "1" ]; then
+if [ "${OUTSIDE_GPU:-0}" = "1" ]; then
   COMPOSE_FILES="$COMPOSE_FILES -f compose.gpu.yml"
 fi
 
 usage() {
   cat <<'EOF'
-AEGIS AI Firewall — operator CLI
+Outside — operator CLI
 
 Usage:
-  aegis.sh install    Initialize secrets + build + start (Zero-to-Live)
-  aegis.sh demo       Install (idempotent) + tail backend logs
-  aegis.sh start      Start the stack (assumes already installed)
-  aegis.sh stop       Stop containers (preserves volumes)
-  aegis.sh restart    Restart the stack
-  aegis.sh down       Stop + remove containers (preserves named volumes)
-  aegis.sh nuke       Remove containers AND volumes (destructive)
-  aegis.sh status     Show compose service status + health
-  aegis.sh logs [svc] Tail logs (default: backend)
-  aegis.sh health     Print /healthz and /readyz results
+  outside.sh install    Initialize secrets + build + start (Zero-to-Live)
+  outside.sh demo       Install (idempotent) + tail backend logs
+  outside.sh start      Start the stack (assumes already installed)
+  outside.sh stop       Stop containers (preserves volumes)
+  outside.sh restart    Restart the stack
+  outside.sh down       Stop + remove containers (preserves named volumes)
+  outside.sh nuke       Remove containers AND volumes (destructive)
+  outside.sh status     Show compose service status + health
+  outside.sh logs [svc] Tail logs (default: backend)
+  outside.sh health     Print /healthz and /readyz results
 
 Environment:
-  AEGIS_GPU=1         Include compose.gpu.yml override
+  OUTSIDE_GPU=1         Include compose.gpu.yml override
 EOF
 }
 
@@ -41,7 +41,7 @@ case "$cmd" in
     docker compose $COMPOSE_FILES build
     # shellcheck disable=SC2086
     docker compose $COMPOSE_FILES up -d --wait --wait-timeout 300
-    echo "AEGIS installed. Backend: http://localhost:8000  Frontend: http://localhost:3000"
+    echo "Outside installed. Backend: http://localhost:8000  Frontend: http://localhost:3000"
     ;;
   demo)
     sh scripts/init-secrets.sh
@@ -67,7 +67,7 @@ case "$cmd" in
     docker compose $COMPOSE_FILES down
     ;;
   nuke)
-    printf "This will DELETE all AEGIS volumes (models, training, audit). Type YES to confirm: "
+    printf "This will DELETE all Outside volumes (models, training, audit). Type YES to confirm: "
     read -r confirm
     [ "$confirm" = "YES" ] || { echo "aborted"; exit 1; }
     # shellcheck disable=SC2086

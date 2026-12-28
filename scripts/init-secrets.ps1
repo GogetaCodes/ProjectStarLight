@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  AEGIS AI Firewall — initialize runtime secrets (Windows / PowerShell port).
+  Outside — initialize runtime secrets (Windows / PowerShell port).
 .DESCRIPTION
   PowerShell equivalent of scripts/init-secrets.sh for operators on Windows
   where Git-Bash fork() is unreliable (exit 0xC0000142 "Could not fork child
@@ -101,9 +101,9 @@ foreach ($name in $secrets) {
 $envFile = ".env"
 if (-not ((Test-Path $envFile) -and ((Get-Item $envFile).Length -gt 0))) {
     @(
-        '# AEGIS AI Firewall — generated defaults. Edit as needed.',
+        '# Outside — generated defaults. Edit as needed.',
         '# Secrets live in .secrets/ and are mounted by docker-compose.yml.',
-        'AEGIS_ENV=production',
+        'OUTSIDE_ENV=production',
         'LOG_LEVEL=INFO',
         'CORS_ALLOWED_ORIGINS=http://localhost:3000',
         'CAPTURE_INTERFACE=eth0',

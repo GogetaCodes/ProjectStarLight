@@ -1,4 +1,4 @@
-project_id: aegis-firewall
+project_id: outside
 language: python
 source_roots:
   - backend

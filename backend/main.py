@@ -1,5 +1,5 @@
 """
-FastAPI backend for AI Firewall.
+FastAPI backend for Outside.
 Main application entry point with API endpoints.
 """
 import logging
@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from response.engine import AdaptiveResponseEngine
 from signatures.engine import SignatureEngine
 from utils.audit_logging import log_api_call, log_audit_event
-from utils.errors import AegisError, ErrorCode
+from utils.errors import OutsideError, ErrorCode
 from utils.fips_crypto import fips_audit_report
 from utils.gpu_monitor import get_gpu_monitor, shutdown_gpu_monitor
 from utils.rate_limit import client_ip_from_request, get_limiter
@@ -66,10 +66,10 @@ response_engine = AdaptiveResponseEngine()
 # REM-003: enforcement driver. Default ``monitor_only`` is built eagerly
 # so non-Linux dev hosts do not import pyroute2; the inline driver is
 # only constructed if ENFORCEMENT_MODE=inline at boot.
-from config import settings as _aegis_settings  # noqa: E402
+from config import settings as _outside_settings  # noqa: E402
 from enforcement import build_enforcer_from_settings  # noqa: E402
 
-enforcer = build_enforcer_from_settings(_aegis_settings)
+enforcer = build_enforcer_from_settings(_outside_settings)
 
 # Will be populated when models are loaded
 _models_loaded = False
@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
     """Application startup and shutdown."""
     # Startup — validate required configuration
     validate_required_settings()
-    logger.info("AI Firewall backend starting...")
+    logger.info("Outside backend starting...")
     gpu_status = gpu_manager.get_status()
     logger.info(f"GPU Manager Status: {gpu_status}")
 
@@ -124,7 +124,7 @@ async def lifespan(app: FastAPI):
             manifest_result.model_name,
             manifest_result.model_digest,
         )
-    elif os.environ.get("AEGIS_ENV") == "production" and manifest_result.reason not in (
+    elif os.environ.get("OUTSIDE_ENV") == "production" and manifest_result.reason not in (
         "manifest_path_unset",
     ):
         # In production a configured-but-unverified manifest is fail-closed:
@@ -153,7 +153,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
-    logger.info("AI Firewall backend shutting down...")
+    logger.info("Outside backend shutting down...")
     shutdown_gpu_monitor()
 
     log_audit_event(
@@ -169,11 +169,11 @@ async def lifespan(app: FastAPI):
 # ============================================================================
 
 app = FastAPI(
-    title="AEGIS AI Firewall",
+    title="Outside",
     description="AI-powered adaptive network defense system",
     version="1.0.0-phase2",
     lifespan=lifespan,
-    docs_url="/docs" if os.environ.get("AEGIS_ENV", "development") != "production" else None,
+    docs_url="/docs" if os.environ.get("OUTSIDE_ENV", "development") != "production" else None,
     redoc_url=None,
 )
 
@@ -209,7 +209,7 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
-    if os.environ.get("AEGIS_ENV") == "production":
+    if os.environ.get("OUTSIDE_ENV") == "production":
         response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -543,7 +543,7 @@ async def get_version(api_key: str = Depends(verify_api_key_header)) -> Dict[str
 
     return {
         "version": "1.0.0-phase2",
-        "component": "AEGIS Backend",
+        "component": "Outside Backend",
         "python": "3.11+",
         "pytorch": torch_version,
         "gpu_support": "yes" if gpu_manager.cuda_available else "no",
@@ -599,9 +599,9 @@ async def get_fips_status(api_key: str = Depends(verify_api_key_header)) -> Dict
 #
 # All error responses carry the ``application/problem+json`` content type
 # and the canonical RFC 7807 member set: ``type``, ``title``, ``status``,
-# ``detail``, ``instance``. AEGIS extends the envelope with a stable
+# ``detail``, ``instance``. Outside extends the envelope with a stable
 # machine-readable ``code`` drawn from :class:`utils.errors.ErrorCode`
-# and, for AegisError, an optional ``extra`` dict for structured context.
+# and, for OutsideError, an optional ``extra`` dict for structured context.
 #
 # Security posture: detail strings are always caller-supplied (never
 # exception message reflection) so internal stack frames, file paths,
@@ -610,7 +610,7 @@ async def get_fips_status(api_key: str = Depends(verify_api_key_header)) -> Dict
 # is logged server-side.
 
 _PROBLEM_CONTENT_TYPE = "application/problem+json"
-_PROBLEM_TYPE_BASE = "https://aegis.kiroba.systems/errors/"
+_PROBLEM_TYPE_BASE = "https://outside.kiroba.systems/errors/"
 
 
 def _problem_response(
@@ -640,11 +640,11 @@ def _problem_response(
     )
 
 
-@app.exception_handler(AegisError)
-async def aegis_error_handler(request: Request, exc: AegisError):
-    """Translate a structured AegisError into an RFC 7807 response."""
+@app.exception_handler(OutsideError)
+async def outside_error_handler(request: Request, exc: OutsideError):
+    """Translate a structured OutsideError into an RFC 7807 response."""
     logger.warning(
-        "aegis_error path=%s code=%s status=%d detail=%s",
+        "outside_error path=%s code=%s status=%d detail=%s",
         request.url.path, exc.code.value, exc.status_code, exc.detail,
     )
     return _problem_response(
@@ -706,7 +706,7 @@ async def general_exception_handler(request: Request, exc: Exception):
 async def root() -> Dict[str, str]:
     """Root endpoint."""
     return {
-        "name": "AEGIS AI Firewall",
+        "name": "Outside",
         "version": "1.0.0-phase2",
         "status": "operational",
         "docs": "/docs",

@@ -1,4 +1,4 @@
-# AEGIS AI Firewall — Dependency Policy
+# Outside — Dependency Policy
 
 **Version:** 1.0  
 

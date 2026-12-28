@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a defect in AEGIS AI Firewall
+about: Report a defect in Outside
 title: "[BUG] "
 labels: bug
 assignees: ''

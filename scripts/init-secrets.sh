@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# AEGIS AI Firewall — initialize runtime secrets.
+# Outside — initialize runtime secrets.
 # Generates 32-byte hex tokens for every secret referenced by docker-compose.yml.
 # Idempotent: existing non-empty files are preserved.
 
@@ -82,9 +82,9 @@ done
 ENV_FILE=".env"
 if [ ! -s "$ENV_FILE" ]; then
   cat > "$ENV_FILE" <<'EOF'
-# AEGIS AI Firewall — generated defaults. Edit as needed.
+# Outside — generated defaults. Edit as needed.
 # Secrets live in .secrets/ and are mounted by docker-compose.yml.
-AEGIS_ENV=production
+OUTSIDE_ENV=production
 LOG_LEVEL=INFO
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 CAPTURE_INTERFACE=eth0
