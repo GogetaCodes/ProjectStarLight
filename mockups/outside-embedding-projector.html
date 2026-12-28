@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outside — Embedding Projector</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #05060f;
+      --panel: rgba(13, 14, 27, .88);
+      --panel-strong: #10111f;
+      --line: rgba(181, 154, 255, .12);
+      --text: #e7e3ee;
+      --muted: #6f6c84;
+      --violet: #b59aff;
+      --violet-dark: #7653cf;
+      --teal: #67d9d1;
+      --gold: #d4bd79;
+      --red: #d87c89;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background:
+        radial-gradient(circle at 72% -15%, rgba(118, 83, 207, .2), transparent 36rem),
+        radial-gradient(circle at 10% 110%, rgba(103, 217, 209, .07), transparent 32rem),
+        var(--bg);
+      color: var(--text);
+      font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 20;
+      display: flex;
+      width: 244px;
+      flex-direction: column;
+      border-right: 1px solid var(--line);
+      background: rgba(9, 10, 21, .94);
+      backdrop-filter: blur(20px);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      height: 82px;
+      padding: 0 22px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand-mark {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid rgba(181, 154, 255, .25);
+      border-radius: 9px;
+      background: rgba(118, 83, 207, .12);
+      color: var(--violet);
+    }
+    .brand h1 { margin: 0; font-size: 17px; letter-spacing: .09em; }
+    .brand p { margin: 1px 0 0; color: var(--muted); font-size: 9px; letter-spacing: .22em; text-transform: uppercase; }
+    .nav { flex: 1; padding: 17px 12px; }
+    .nav-label { margin: 10px; color: #48455d; font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+    .nav button {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 11px;
+      margin: 2px 0;
+      padding: 10px 11px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #9b98ac;
+      text-align: left;
+    }
+    .nav button.active {
+      background: rgba(118, 83, 207, .12);
+      color: #d2c0ff;
+      box-shadow: inset 2px 0 rgba(181, 154, 255, .8);
+    }
+    .sidebar-footer { padding: 16px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+    .status { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 9px rgba(103, 217, 209, .45); }
+
+    .main { width: calc(100% - 244px); margin-left: 244px; }
+    .content { width: min(1580px, 100%); margin: 0 auto; padding: 28px; }
+    .topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
+    .eyebrow { color: #766f91; font-size: 10px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+    h2 { margin: 5px 0 0; font-size: 25px; letter-spacing: -.035em; }
+    .subtitle { margin-top: 4px; color: var(--muted); font-size: 12px; }
+    .toolbar { display: flex; align-items: center; gap: 8px; }
+    .control, .icon-button {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(20, 20, 38, .74);
+      color: #aaa6ba;
+    }
+    .control { display: inline-flex; align-items: center; gap: 8px; padding: 8px 11px; font-size: 11px; }
+    .control.active { border-color: rgba(181, 154, 255, .24); background: rgba(118, 83, 207, .12); color: #d2c0ff; }
+    .icon-button { display: grid; width: 34px; height: 34px; place-items: center; }
+    .workspace { display: grid; grid-template-columns: 266px minmax(0, 1fr); gap: 18px; align-items: start; }
+    .panel {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: linear-gradient(150deg, rgba(20, 20, 38, .94), rgba(8, 9, 19, .94));
+      box-shadow: 0 20px 60px rgba(0, 0, 0, .22);
+      backdrop-filter: blur(18px);
+    }
+    .controls-column { display: grid; gap: 12px; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid var(--line); }
+    .panel-head h3 { margin: 0; color: #d0ccda; font-size: 12px; font-weight: 650; letter-spacing: .01em; }
+    .panel-note { color: var(--muted); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 13px; }
+    .metric { padding: 10px; border: 1px solid rgba(181, 154, 255, .06); border-radius: 5px; background: rgba(0, 0, 0, .14); }
+    .metric span { display: block; color: var(--muted); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+    .metric strong { display: block; margin-top: 5px; font-size: 19px; font-weight: 600; }
+    .form-block { display: grid; gap: 12px; padding: 14px; }
+    label { display: grid; gap: 6px; color: #9b98ac; font-size: 10px; }
+    select {
+      width: 100%;
+      appearance: none;
+      border: 1px solid rgba(181, 154, 255, .1);
+      border-radius: 5px;
+      padding: 8px 28px 8px 10px;
+      background: #080a14;
+      color: #cbc6d8;
+      font-size: 11px;
+    }
+    input[type="range"] { width: 100%; accent-color: #9270ee; }
+    .range-value { float: right; color: #d2c0ff; font-variant-numeric: tabular-nums; }
+    .apply {
+      border: 1px solid rgba(181, 154, 255, .18);
+      border-radius: 5px;
+      padding: 8px;
+      background: rgba(118, 83, 207, .1);
+      color: #d2c0ff;
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+    }
+    .legend { padding: 9px; }
+    .class-toggle {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 8px;
+      border: 0;
+      border-radius: 5px;
+      padding: 7px 6px;
+      background: transparent;
+      color: #bcb8c8;
+      font-size: 10px;
+      text-align: left;
+      transition: opacity .15s ease, background .15s ease;
+    }
+    .class-toggle:hover { background: rgba(181, 154, 255, .05); }
+    .class-toggle.off { opacity: .3; }
+    .class-toggle .count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .swatch { width: 7px; height: 7px; border-radius: 50%; background: var(--class-color); box-shadow: 0 0 8px color-mix(in srgb, var(--class-color) 50%, transparent); }
+    .projector-column { display: grid; gap: 14px; min-width: 0; }
+    .plot-header { align-items: center; }
+    .axis-readout { color: var(--muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .plot-shell {
+      position: relative;
+      height: 570px;
+      overflow: hidden;
+      background-color: #070812;
+      background-image:
+        radial-gradient(circle at center, rgba(118, 83, 207, .13), transparent 52%),
+        linear-gradient(rgba(181, 154, 255, .035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(181, 154, 255, .035) 1px, transparent 1px);
+      background-size: auto, 36px 36px, 36px 36px;
+    }
+    .plot-shell::before {
+      position: absolute;
+      inset: 12% 20%;
+      border: 1px solid rgba(181, 154, 255, .09);
+      border-radius: 50%;
+      content: "";
+      transform: rotate(-14deg);
+      pointer-events: none;
+    }
+    .plot-shell::after {
+      position: absolute;
+      inset: 22% 8%;
+      border: 1px solid rgba(103, 217, 209, .05);
+      border-radius: 50%;
+      content: "";
+      transform: rotate(19deg);
+      pointer-events: none;
+    }
+    #space { display: block; width: 100%; height: 100%; }
+    .plot-tools {
+      position: absolute;
+      z-index: 5;
+      top: 13px;
+      right: 13px;
+      display: flex;
+      gap: 5px;
+    }
+    .plot-tools button { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 5px; background: rgba(8, 10, 20, .8); color: #aaa6ba; }
+    .plot-scale { position: absolute; z-index: 5; left: 15px; bottom: 13px; display: flex; align-items: center; gap: 8px; color: #5d596e; font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .plot-scale i { width: 48px; height: 2px; background: linear-gradient(90deg, #45415c, #b59aff); }
+    .tooltip {
+      position: absolute;
+      z-index: 8;
+      display: none;
+      min-width: 180px;
+      border: 1px solid rgba(181, 154, 255, .18);
+      border-radius: 6px;
+      padding: 10px;
+      background: rgba(11, 12, 24, .96);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, .4);
+      pointer-events: none;
+      font-size: 10px;
+    }
+    .tooltip strong { color: var(--point-color); font-size: 11px; }
+    .tooltip dl { display: grid; grid-template-columns: 58px 1fr; gap: 4px 8px; margin: 8px 0 0; }
+    .tooltip dt { color: var(--muted); }
+    .tooltip dd { margin: 0; color: #cfcbd8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .below-grid { display: grid; grid-template-columns: 1fr 300px; gap: 14px; }
+    .variance { display: grid; grid-template-columns: 122px 1fr; gap: 18px; min-height: 150px; padding: 16px; align-items: center; }
+    .coverage {
+      position: relative;
+      display: grid;
+      width: 108px;
+      height: 108px;
+      place-items: center;
+      border-radius: 50%;
+      background: conic-gradient(var(--violet) 0 73%, rgba(181,154,255,.09) 73% 100%);
+    }
+    .coverage::before { position: absolute; inset: 9px; border-radius: inherit; background: #0b0c18; content: ""; }
+    .coverage-copy { position: relative; text-align: center; }
+    .coverage-copy strong { display: block; font-size: 27px; font-weight: 650; letter-spacing: -.05em; }
+    .coverage-copy span { display: block; color: var(--muted); font-size: 8px; letter-spacing: .12em; text-transform: uppercase; }
+    .variance-copy { min-width: 0; }
+    .confidence {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid rgba(103,217,209,.18);
+      border-radius: 999px;
+      padding: 3px 7px;
+      background: rgba(103,217,209,.06);
+      color: #9ce2dd;
+      font-size: 9px;
+      font-weight: 650;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    .variance-copy p { margin: 9px 0 0; color: #aaa6ba; font-size: 11px; line-height: 1.55; }
+    .variance-copy p strong { color: #ddd8e6; font-weight: 600; }
+    .capture-track { display: grid; grid-template-columns: 45fr 28fr 27fr; height: 5px; overflow: hidden; margin-top: 12px; border-radius: 99px; background: #171728; }
+    .capture-track i:first-child { background: var(--violet); }
+    .capture-track i:nth-child(2) { background: #67548f; }
+    .capture-track i:last-child { background: rgba(181,154,255,.08); }
+    .capture-legend { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--muted); font-size: 8px; }
+    .capture-legend span:first-child { color: #c7b8ed; }
+    .inspector { padding: 14px; }
+    .empty-inspector { display: grid; min-height: 116px; place-items: center; color: var(--muted); font-size: 10px; text-align: center; }
+    .detail-title { margin-bottom: 12px; color: var(--point-color, #d2c0ff); font-size: 12px; font-weight: 650; }
+    .detail-grid { display: grid; grid-template-columns: 74px 1fr; gap: 6px 8px; margin: 0; font-size: 10px; }
+    .detail-grid dt { color: var(--muted); }
+    .detail-grid dd { margin: 0; color: #cbc6d6; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .footer-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; border: 1px solid rgba(181, 154, 255, .06); border-radius: 7px; padding: 12px 14px; color: var(--muted); font-size: 10px; }
+    .rule-studio { margin-top: 14px; scroll-margin-top: 20px; }
+    .rule-grid { display: grid; grid-template-columns: minmax(260px, .9fr) minmax(320px, 1.25fr) minmax(240px, .8fr); }
+    .rule-step { min-width: 0; padding: 17px; border-right: 1px solid var(--line); }
+    .rule-step:last-child { border-right: 0; }
+    .step-title { display: flex; align-items: center; gap: 8px; margin-bottom: 13px; color: #d4d0df; font-size: 11px; font-weight: 650; }
+    .step-number { display: grid; width: 21px; height: 21px; place-items: center; border: 1px solid rgba(181,154,255,.2); border-radius: 50%; color: #d2c0ff; font-size: 9px; }
+    textarea, input[type="text"] {
+      width: 100%;
+      border: 1px solid rgba(181,154,255,.1);
+      border-radius: 5px;
+      outline: 0;
+      background: #080a14;
+      color: #d4cfdd;
+      padding: 9px 10px;
+      font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      resize: vertical;
+    }
+    textarea:focus, input[type="text"]:focus, select:focus { border-color: rgba(181,154,255,.38); }
+    .prompt-box { min-height: 104px; }
+    .rule-fields { display: grid; gap: 9px; margin-top: 10px; }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .prompt-actions { display: flex; gap: 7px; margin-top: 9px; }
+    .primary-action, .secondary-action {
+      border-radius: 5px;
+      padding: 8px 10px;
+      font-size: 10px;
+      font-weight: 650;
+    }
+    .primary-action { border: 1px solid rgba(181,154,255,.24); background: rgba(118,83,207,.15); color: #d9ccff; }
+    .secondary-action { border: 1px solid var(--line); background: rgba(255,255,255,.025); color: #aaa6ba; }
+    .format-tabs { display: flex; gap: 3px; margin-bottom: 9px; padding: 3px; border: 1px solid var(--line); border-radius: 5px; background: rgba(0,0,0,.12); }
+    .format-tabs button { flex: 1; border: 0; border-radius: 3px; padding: 5px; background: transparent; color: var(--muted); font-size: 9px; }
+    .format-tabs button.active { background: rgba(118,83,207,.14); color: #d2c0ff; }
+    .code-preview {
+      min-height: 226px;
+      margin: 0;
+      overflow: auto;
+      border: 1px solid rgba(181,154,255,.08);
+      border-radius: 5px;
+      padding: 11px;
+      background: #070812;
+      color: #c7c1d4;
+      font: 10px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap;
+    }
+    .test-box { min-height: 80px; }
+    .test-result { margin-top: 10px; border: 1px solid rgba(103,217,209,.14); border-radius: 5px; padding: 10px; background: rgba(103,217,209,.035); }
+    .test-result strong { display: flex; align-items: center; gap: 7px; color: #9ce2dd; font-size: 10px; }
+    .test-result p { margin: 6px 0 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
+    .test-stats { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; margin-top: 9px; }
+    .test-stat { border: 1px solid rgba(181,154,255,.06); border-radius: 4px; padding: 7px; background: rgba(0,0,0,.12); }
+    .test-stat span { display: block; color: var(--muted); font-size: 8px; text-transform: uppercase; }
+    .test-stat b { display: block; margin-top: 3px; color: #d8d3e0; font-size: 13px; }
+    .publish-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 11px; }
+    .draft-status { color: #c6a86b; font-size: 9px; }
+    .rule-source { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+    .source-chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 7px; color: var(--muted); font-size: 8px; }
+    .source-chip.on { border-color: rgba(103,217,209,.18); background: rgba(103,217,209,.04); color: #9ce2dd; }
+    .mobile-toggle { display: none; }
+
+    @media (max-width: 1040px) {
+      .workspace { grid-template-columns: 1fr; }
+      .controls-column { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 760px) {
+      .sidebar { transform: translateX(-100%); transition: transform .2s ease; }
+      .sidebar.open { transform: translateX(0); }
+      .main { width: 100%; margin-left: 0; }
+      .content { padding: 18px 14px; }
+      .mobile-toggle { display: grid; }
+      .controls-column, .below-grid { grid-template-columns: 1fr; }
+      .plot-shell { height: 450px; }
+      .rule-grid { grid-template-columns: 1fr; }
+      .rule-step { border-right: 0; border-bottom: 1px solid var(--line); }
+      .rule-step:last-child { border-bottom: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M12 3l8 3v5c0 5-3.3 8.2-8 10-4.7-1.8-8-5-8-10V6l8-3z"/><path d="M8.5 12l2.2 2.2 4.8-5"/>
+          </svg>
+        </div>
+        <div><h1>OUTSIDE</h1><p>Astral Defense</p></div>
+      </div>
+      <nav class="nav">
+        <div class="nav-label">Operations</div>
+        <button onclick="location.href='outside-dashboard.html'">▦ &nbsp;Dashboard</button>
+        <button>⌁ &nbsp;Traffic</button>
+        <button>△ &nbsp;Threats</button>
+        <div class="nav-label">Intelligence</div>
+        <button>◈ &nbsp;ML Models</button>
+        <button>⌕ &nbsp;Explainability</button>
+        <button>≋ &nbsp;Signatures</button>
+        <button class="active">◇ &nbsp;Embedding Projector</button>
+        <button>◎ &nbsp;Threat Intel</button>
+        <button onclick="document.getElementById('ruleStudio').scrollIntoView({behavior:'smooth'})">⟐ &nbsp;Detection Rules</button>
+      </nav>
+      <div class="sidebar-footer"><div class="status"><span class="dot"></span>Defense plane online</div></div>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <header class="topbar">
+          <div style="display:flex;gap:12px;align-items:center">
+            <button class="icon-button mobile-toggle" id="menuButton">☰</button>
+            <div>
+              <div class="eyebrow">Latent-space observatory</div>
+              <h2>Embedding Projector</h2>
+              <div class="subtitle">Explore the anomaly autoencoder's learned representation across threat classes.</div>
+            </div>
+          </div>
+          <div class="toolbar">
+            <button class="control" id="liveButton"><span class="dot" style="width:5px;height:5px"></span> Live</button>
+            <button class="control" id="resetButton">↻ Reset view</button>
+            <button class="control" id="refreshButton">Refresh</button>
+            <button class="control active" id="openRuleStudio">＋ Create detection rule</button>
+          </div>
+        </header>
+
+        <section class="workspace">
+          <aside class="controls-column">
+            <section class="panel">
+              <div class="panel-head"><h3>Dataset</h3><span class="panel-note">Local model</span></div>
+              <div class="stats">
+                <div class="metric"><span>Total points</span><strong id="totalPoints">1,284</strong></div>
+                <div class="metric"><span>Visible</span><strong id="visiblePoints">500</strong></div>
+                <div class="metric"><span>Avg score</span><strong>31.8%</strong></div>
+                <div class="metric"><span>Classes</span><strong>8</strong></div>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head"><h3>Projection axes</h3><span class="panel-note">PCA</span></div>
+              <div class="form-block">
+                <label>X axis<select id="axisX"><option>Dimension 1 · 45%</option><option>Dimension 2 · 28%</option><option>Dimension 3 · 15%</option></select></label>
+                <label>Y axis<select id="axisY"><option>Dimension 2 · 28%</option><option>Dimension 1 · 45%</option><option>Dimension 3 · 15%</option></select></label>
+                <label>Min anomaly score <span class="range-value" id="scoreValue">0%</span><input id="scoreRange" type="range" min="0" max="90" value="0"></label>
+                <label>Display limit <span class="range-value" id="limitValue">500</span><input id="limitRange" type="range" min="100" max="1000" step="100" value="500"></label>
+                <button class="apply" id="applyFilters">Apply filters</button>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head"><h3>Threat classes</h3><button class="panel-note" id="toggleAll" style="border:0;background:none">Toggle all</button></div>
+              <div class="legend" id="legend"></div>
+            </section>
+          </aside>
+
+          <div class="projector-column">
+            <section class="panel">
+              <div class="panel-head plot-header">
+                <h3>Latent space map</h3>
+                <span class="axis-readout" id="axisReadout">DIM-01 × DIM-02 · 500 SAMPLES</span>
+              </div>
+              <div class="plot-shell" id="plotShell">
+                <canvas id="space" aria-label="Interactive latent-space scatter plot"></canvas>
+                <div class="plot-tools"><button id="zoomIn" title="Zoom in">+</button><button id="zoomOut" title="Zoom out">−</button></div>
+                <div class="plot-scale"><i></i><span>Euclidean projection</span></div>
+                <div class="tooltip" id="tooltip"></div>
+              </div>
+            </section>
+
+            <div class="below-grid">
+              <section class="panel">
+                <div class="panel-head"><h3>What this view captures</h3><span class="panel-note">Hunt readability</span></div>
+                <div class="variance">
+                  <div class="coverage">
+                    <div class="coverage-copy"><strong>73%</strong><span>behavior visible</span></div>
+                  </div>
+                  <div class="variance-copy">
+                    <div class="confidence">● Reliable for broad pattern hunting</div>
+                    <p><strong>Dimension 1 + Dimension 2 preserve 73% of the model's behavioral differences.</strong> Tight clusters and isolated points are meaningful, but 27% of the signal still lives outside this view. If a suspicious flow overlaps benign traffic here, rotate axes before dismissing it.</p>
+                    <div class="capture-track" aria-label="45 percent from dimension 1, 28 percent from dimension 2, 27 percent outside this view"><i></i><i></i><i></i></div>
+                    <div class="capture-legend"><span>D1 · 45% strongest pattern</span><span>D2 · 28% supporting pattern</span><span>27% hidden</span></div>
+                  </div>
+                </div>
+              </section>
+              <section class="panel">
+                <div class="panel-head"><h3>Flow inspector</h3><span class="panel-note">Selected point</span></div>
+                <div class="inspector" id="inspector"><div class="empty-inspector">Select a point in the latent map to inspect its evidence.</div></div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel rule-studio" id="ruleStudio">
+          <div class="panel-head">
+            <div><h3>AI SIEM Detection Rule Studio</h3><div class="panel-note" style="margin-top:3px">Draft from threat behavior, validate against telemetry, then publish</div></div>
+            <span class="panel-note">Human review required</span>
+          </div>
+          <div class="rule-grid">
+            <div class="rule-step">
+              <div class="step-title"><span class="step-number">1</span> Describe the detection</div>
+              <textarea class="prompt-box" id="rulePrompt" aria-label="Rule description">Alert when an internal host contacts a rare external destination at a regular 60-second interval, especially when outbound DNS or TLS volume is rising.</textarea>
+              <div class="prompt-actions">
+                <button class="primary-action" id="generateRule">✦ Draft with AI</button>
+                <button class="secondary-action" id="useSelection">Use selected flow</button>
+              </div>
+              <div class="rule-fields">
+                <div class="field-row">
+                  <label>Rule name<input type="text" id="ruleName" value="Periodic External Beaconing"></label>
+                  <label>Severity<select id="ruleSeverity"><option>High</option><option>Critical</option><option>Medium</option><option>Low</option></select></label>
+                </div>
+                <label>MITRE mapping<select id="ruleTactic"><option>TA0011 · Command and Control</option><option>TA0010 · Exfiltration</option><option>TA0043 · Reconnaissance</option><option>TA0001 · Initial Access</option></select></label>
+                <div class="rule-source">
+                  <span class="source-chip on">Network flows</span><span class="source-chip on">DNS</span><span class="source-chip on">TLS metadata</span><span class="source-chip">Endpoint</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rule-step">
+              <div class="step-title"><span class="step-number">2</span> Review generated logic</div>
+              <div class="format-tabs" role="tablist">
+                <button class="active" data-format="sigma">Sigma</button>
+                <button data-format="snort">Snort</button>
+                <button data-format="yara">YARA</button>
+                <button data-format="json">Outside JSON</button>
+              </div>
+              <pre class="code-preview" id="rulePreview"></pre>
+              <div class="prompt-actions">
+                <button class="secondary-action" id="copyRule">Copy rule</button>
+                <button class="secondary-action" id="exportRule">Export file</button>
+              </div>
+            </div>
+
+            <div class="rule-step">
+              <div class="step-title"><span class="step-number">3</span> Test and publish</div>
+              <label>Replay against sample telemetry<textarea class="test-box" id="testSample">2026-12-27T18:31:12Z src=10.0.4.18 dst=185.220.101.47 protocol=tls bytes_out=1842 interval_s=60
+2026-12-27T18:32:12Z src=10.0.4.18 dst=185.220.101.47 protocol=tls bytes_out=1960 interval_s=60
+2026-12-27T18:33:12Z src=10.0.4.18 dst=185.220.101.47 protocol=tls bytes_out=2248 interval_s=60</textarea></label>
+              <button class="secondary-action" id="testRule" style="width:100%;margin-top:9px">Run validation</button>
+              <div class="test-result" id="testResult">
+                <strong><span class="dot"></span> Rule passed · 3 matching events</strong>
+                <p>Logic is syntactically valid and isolates the periodic outbound behavior without matching the benign baseline.</p>
+                <div class="test-stats">
+                  <div class="test-stat"><span>Precision</span><b>94%</b></div>
+                  <div class="test-stat"><span>Matches</span><b>3</b></div>
+                  <div class="test-stat"><span>False pos.</span><b>0</b></div>
+                </div>
+              </div>
+              <div class="publish-row">
+                <span class="draft-status" id="publishStatus">Draft · not deployed</span>
+                <button class="primary-action" id="publishRule">Publish to SIEM</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="footer-note">
+          <span style="color:#b59aff">◈</span>
+          <span>Each point is one scored network flow. Proximity indicates representational similarity; point radius scales with anomaly score. Coordinates are illustrative mockup data.</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const classes = [
+      { name: 'BENIGN', color: '#67d9d1', x: -.28, y: .03, count: 742 },
+      { name: 'RECONNAISSANCE', color: '#c6a86b', x: .27, y: -.24, count: 164 },
+      { name: 'WEB_ATTACK', color: '#78a9c9', x: .39, y: .23, count: 113 },
+      { name: 'DENIAL_OF_SERVICE', color: '#d87c89', x: -.03, y: .43, count: 82 },
+      { name: 'C2_COMMUNICATION', color: '#d9a86c', x: -.48, y: -.3, count: 58 },
+      { name: 'LATERAL_MOVEMENT', color: '#9270ee', x: .08, y: -.44, count: 47 },
+      { name: 'EXFILTRATION', color: '#7653cf', x: .49, y: -.03, count: 41 },
+      { name: 'UNKNOWN', color: '#6f6c84', x: -.05, y: -.05, count: 37 }
+    ];
+
+    const enabled = new Set(classes.map(c => c.name));
+    let seed = 48271;
+    const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const points = Array.from({ length: 1000 }, (_, i) => {
+      const cls = classes[i % classes.length];
+      const spread = cls.name === 'BENIGN' ? .15 : .095;
+      return {
+        id: `flow-${String(i + 1).padStart(5, '0')}`,
+        cls,
+        x: cls.x + (random() + random() - 1) * spread,
+        y: cls.y + (random() + random() - 1) * spread,
+        z: (random() - .5) * .8,
+        score: random() * .75 + (cls.name === 'BENIGN' ? .04 : .2),
+        confidence: .68 + random() * .3,
+        source: `10.0.${Math.floor(random() * 12) + 1}.${Math.floor(random() * 240) + 10}`,
+        destination: `172.${Math.floor(random() * 4) + 16}.${Math.floor(random() * 255)}.${Math.floor(random() * 255)}`
+      };
+    });
+
+    const canvas = document.getElementById('space');
+    const shell = document.getElementById('plotShell');
+    const tooltip = document.getElementById('tooltip');
+    const inspector = document.getElementById('inspector');
+    const context = canvas.getContext('2d');
+    let minScore = 0;
+    let limit = 500;
+    let zoom = 1;
+    let selected = null;
+    let hovered = null;
+    let live = false;
+    let liveTimer = null;
+    let axisModeX = 0;
+    let axisModeY = 1;
+
+    const visible = () => points
+      .filter(p => enabled.has(p.cls.name) && p.score * 100 >= minScore)
+      .slice(0, limit);
+
+    function coordinates(point) {
+      const axes = [point.x, point.y, point.z];
+      return {
+        x: canvas.width / 2 + axes[axisModeX] * canvas.width * .73 * zoom,
+        y: canvas.height / 2 - axes[axisModeY] * canvas.height * .73 * zoom
+      };
+    }
+
+    function draw() {
+      const box = shell.getBoundingClientRect();
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(box.width * ratio);
+      canvas.height = Math.floor(box.height * ratio);
+      context.clearRect(0, 0, canvas.width, canvas.height);
+
+      context.strokeStyle = 'rgba(181,154,255,.09)';
+      context.lineWidth = ratio;
+      context.beginPath();
+      context.moveTo(canvas.width / 2, 28 * ratio);
+      context.lineTo(canvas.width / 2, canvas.height - 28 * ratio);
+      context.moveTo(28 * ratio, canvas.height / 2);
+      context.lineTo(canvas.width - 28 * ratio, canvas.height / 2);
+      context.stroke();
+
+      for (const p of visible()) {
+        const pos = coordinates(p);
+        const r = (1.8 + p.score * 3.8) * ratio;
+        context.beginPath();
+        context.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+        context.fillStyle = p.cls.color;
+        context.globalAlpha = p === selected ? 1 : .68;
+        context.shadowColor = p.cls.color;
+        context.shadowBlur = p === selected ? 14 * ratio : 4 * ratio;
+        context.fill();
+      }
+      context.globalAlpha = 1;
+      context.shadowBlur = 0;
+      document.getElementById('visiblePoints').textContent = visible().length.toLocaleString();
+      document.getElementById('axisReadout').textContent = `DIM-0${axisModeX + 1} × DIM-0${axisModeY + 1} · ${visible().length.toLocaleString()} SAMPLES`;
+    }
+
+    function nearest(event) {
+      const rect = canvas.getBoundingClientRect();
+      const ratioX = canvas.width / rect.width;
+      const ratioY = canvas.height / rect.height;
+      const x = (event.clientX - rect.left) * ratioX;
+      const y = (event.clientY - rect.top) * ratioY;
+      let best = null;
+      let distance = Infinity;
+      for (const p of visible()) {
+        const pos = coordinates(p);
+        const d = Math.hypot(x - pos.x, y - pos.y);
+        if (d < distance && d < 16 * Math.min(ratioX, ratioY)) { best = p; distance = d; }
+      }
+      return best;
+    }
+
+    canvas.addEventListener('mousemove', event => {
+      hovered = nearest(event);
+      canvas.style.cursor = hovered ? 'crosshair' : 'default';
+      if (!hovered) { tooltip.style.display = 'none'; return; }
+      tooltip.style.display = 'block';
+      tooltip.style.left = `${Math.min(event.offsetX + 14, shell.clientWidth - 210)}px`;
+      tooltip.style.top = `${Math.max(12, event.offsetY - 28)}px`;
+      tooltip.style.setProperty('--point-color', hovered.cls.color);
+      tooltip.innerHTML = `<strong>${hovered.cls.name}</strong><dl><dt>Flow</dt><dd>${hovered.id}</dd><dt>Score</dt><dd>${Math.round(hovered.score * 100)}%</dd><dt>Confidence</dt><dd>${Math.round(hovered.confidence * 100)}%</dd><dt>Source</dt><dd>${hovered.source}</dd></dl>`;
+    });
+    canvas.addEventListener('mouseleave', () => tooltip.style.display = 'none');
+    canvas.addEventListener('click', event => {
+      selected = nearest(event);
+      if (!selected) return;
+      inspector.style.setProperty('--point-color', selected.cls.color);
+      inspector.innerHTML = `<div class="detail-title">${selected.cls.name}</div><dl class="detail-grid">
+        <dt>Flow key</dt><dd>${selected.id}</dd><dt>Anomaly</dt><dd>${(selected.score * 100).toFixed(1)}%</dd>
+        <dt>Confidence</dt><dd>${(selected.confidence * 100).toFixed(1)}%</dd><dt>Source</dt><dd>${selected.source}</dd>
+        <dt>Destination</dt><dd>${selected.destination}</dd><dt>Coordinates</dt><dd>${selected.x.toFixed(3)}, ${selected.y.toFixed(3)}</dd>
+      </dl>`;
+      draw();
+    });
+
+    const legend = document.getElementById('legend');
+    classes.forEach(cls => {
+      const button = document.createElement('button');
+      button.className = 'class-toggle';
+      button.style.setProperty('--class-color', cls.color);
+      button.innerHTML = `<span class="swatch"></span><span>${cls.name}</span><span class="count">${cls.count}</span>`;
+      button.onclick = () => {
+        enabled.has(cls.name) ? enabled.delete(cls.name) : enabled.add(cls.name);
+        button.classList.toggle('off', !enabled.has(cls.name));
+        draw();
+      };
+      legend.appendChild(button);
+    });
+
+    document.getElementById('scoreRange').oninput = e => document.getElementById('scoreValue').textContent = `${e.target.value}%`;
+    document.getElementById('limitRange').oninput = e => document.getElementById('limitValue').textContent = e.target.value;
+    document.getElementById('applyFilters').onclick = () => {
+      minScore = Number(document.getElementById('scoreRange').value);
+      limit = Number(document.getElementById('limitRange').value);
+      draw();
+    };
+    document.getElementById('axisX').onchange = e => { axisModeX = e.target.selectedIndex; if (axisModeX === axisModeY) axisModeY = (axisModeY + 1) % 3; draw(); };
+    document.getElementById('axisY').onchange = e => { axisModeY = e.target.selectedIndex; if (axisModeY === axisModeX) axisModeX = (axisModeX + 1) % 3; draw(); };
+    document.getElementById('toggleAll').onclick = () => {
+      enabled.size === classes.length ? enabled.clear() : classes.forEach(c => enabled.add(c.name));
+      [...legend.children].forEach((button, i) => button.classList.toggle('off', !enabled.has(classes[i].name)));
+      draw();
+    };
+    document.getElementById('zoomIn').onclick = () => { zoom = Math.min(1.8, zoom + .15); draw(); };
+    document.getElementById('zoomOut').onclick = () => { zoom = Math.max(.55, zoom - .15); draw(); };
+    document.getElementById('resetButton').onclick = () => { zoom = 1; selected = null; axisModeX = 0; axisModeY = 1; inspector.innerHTML = '<div class="empty-inspector">Select a point in the latent map to inspect its evidence.</div>'; draw(); };
+    document.getElementById('refreshButton').onclick = () => {
+      points.forEach(p => { p.x += (random() - .5) * .012; p.y += (random() - .5) * .012; });
+      draw();
+    };
+    document.getElementById('liveButton').onclick = event => {
+      live = !live;
+      event.currentTarget.classList.toggle('active', live);
+      if (live) liveTimer = setInterval(() => document.getElementById('refreshButton').click(), 1600);
+      else clearInterval(liveTimer);
+    };
+    document.getElementById('menuButton').onclick = () => document.getElementById('sidebar').classList.toggle('open');
+    document.getElementById('openRuleStudio').onclick = () => document.getElementById('ruleStudio').scrollIntoView({ behavior: 'smooth' });
+
+    const ruleFormats = {
+      sigma: `title: Periodic External Beaconing
+id: 7f2f8e9a-31dc-4f0d-bdc7-9fb4f6db2d11
+status: experimental
+severity: high
+description: Detects periodic outbound contact to a rare external destination.
+logsource:
+  category: network
+detection:
+  selection:
+    destination.is_public: true
+    interval_seconds|between: [55, 65]
+    repetition_count|gte: 3
+  condition: selection
+tags:
+  - attack.command-and-control
+  - attack.t1071`,
+      snort: `alert tcp $HOME_NET any -> $EXTERNAL_NET 443 (
+  msg:"OUTSIDE Possible periodic C2 beacon";
+  flow:established,to_server;
+  detection_filter:track by_src, count 3, seconds 180;
+  classtype:trojan-activity;
+  sid:1000421; rev:1;
+)`,
+      yara: `rule Periodic_External_Beaconing {
+  meta:
+    severity = "high"
+    tactic = "Command and Control"
+  strings:
+    $tls = "application/tls" nocase
+    $interval = "interval_s=60"
+  condition:
+    $tls and #interval >= 3
+}`,
+      json: `{
+  "name": "Periodic External Beaconing",
+  "enabled": true,
+  "severity": "high",
+  "sources": ["network_flows", "dns", "tls"],
+  "condition": {
+    "destination": "rare_public",
+    "interval_seconds": {"between": [55, 65]},
+    "repetitions": {"gte": 3}
+  },
+  "action": "alert",
+  "mitre": ["TA0011", "T1071"]
+}`
+    };
+    let ruleFormat = 'sigma';
+    const rulePreview = document.getElementById('rulePreview');
+    const renderRule = () => rulePreview.textContent = ruleFormats[ruleFormat];
+    document.querySelectorAll('.format-tabs button').forEach(button => button.onclick = () => {
+      document.querySelectorAll('.format-tabs button').forEach(item => item.classList.remove('active'));
+      button.classList.add('active');
+      ruleFormat = button.dataset.format;
+      renderRule();
+    });
+    renderRule();
+    document.getElementById('generateRule').onclick = event => {
+      event.currentTarget.textContent = '✦ Drafting…';
+      setTimeout(() => {
+        renderRule();
+        event.currentTarget.textContent = '✦ Regenerate with AI';
+        document.getElementById('publishStatus').textContent = 'Draft updated · validation recommended';
+      }, 650);
+    };
+    document.getElementById('useSelection').onclick = () => {
+      document.getElementById('rulePrompt').value = selected
+        ? `Alert when another host behaves like ${selected.cls.name.toLowerCase().replaceAll('_', ' ')} flow ${selected.id}, with anomaly score above ${Math.round(selected.score * 100)}% and similar destination behavior.`
+        : 'Select a point in the latent-space map, then use that flow as the basis for a new detection rule.';
+      document.getElementById('publishStatus').textContent = 'Draft source updated · regenerate rule';
+    };
+    document.getElementById('copyRule').onclick = async event => {
+      await navigator.clipboard?.writeText(rulePreview.textContent);
+      event.currentTarget.textContent = 'Copied';
+      setTimeout(() => event.currentTarget.textContent = 'Copy rule', 1100);
+    };
+    document.getElementById('exportRule').onclick = () => {
+      const extension = ruleFormat === 'sigma' ? 'yml' : ruleFormat === 'json' ? 'json' : ruleFormat === 'yara' ? 'yar' : 'rules';
+      const blob = new Blob([rulePreview.textContent], { type: 'text/plain' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `outside-periodic-beaconing.${extension}`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    };
+    document.getElementById('testRule').onclick = event => {
+      event.currentTarget.textContent = 'Validating…';
+      setTimeout(() => {
+        event.currentTarget.textContent = 'Run validation';
+        document.getElementById('testResult').innerHTML = '<strong><span class="dot"></span> Rule passed · 3 matching events</strong><p>Syntax, fixture coverage, and false-positive replay checks completed. Human approval is still required before deployment.</p><div class="test-stats"><div class="test-stat"><span>Precision</span><b>94%</b></div><div class="test-stat"><span>Matches</span><b>3</b></div><div class="test-stat"><span>False pos.</span><b>0</b></div></div>';
+        document.getElementById('publishStatus').textContent = 'Validated · ready for review';
+      }, 700);
+    };
+    document.getElementById('publishRule').onclick = event => {
+      event.currentTarget.textContent = 'Awaiting approval…';
+      document.getElementById('publishStatus').textContent = 'Validation complete · approval requested';
+      setTimeout(() => event.currentTarget.textContent = 'Publish to SIEM', 1500);
+    };
+    window.addEventListener('resize', draw);
+    draw();
+  </script>
+</body>
+</html>

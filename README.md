@@ -8,7 +8,7 @@
 **Project status:** Active research and integration project (TRL 4-5)
 **Technology readiness:** Component validation in a lab environment
 **Provenance:** all code, training pipelines, and audit artefacts in this repository
-were written under SBIR Phase I/II at private expense. No third-party model
+were developed at private expense. No third-party model
 weights are redistributed; LLM weights are pulled at deploy time and verified
 against a signed Ed25519 manifest.
 
@@ -126,7 +126,7 @@ than model novelty alone.
 - [ ] Define maintainer roles, contribution review, threat-model updates, and
       security-release ownership.
 - [ ] Document data handling, privacy boundaries, retention, and deletion.
-- [ ] Separate local research artifacts and SBIR material from release inputs.
+- [ ] Separate local research artifacts and restricted program material from release inputs.
 - [ ] Publish a machine-readable software bill of materials and signed release
       provenance.
 - [ ] Maintain the README with only claims reproducible from the current tree or
@@ -139,9 +139,8 @@ MAWI 2026 (WIDE-B), and a locally captured "valuation gold-set". An XGBoost
 classifier on the same canonical 35-feature schema is retained as a
 deterministic fallback. Mathematical treatment lives in
 [docs/ml/rem016b_dann_mathematical_foundation.md](docs/ml/rem016b_dann_mathematical_foundation.md);
-the REM-016c shared-instrumentation hub lives at
-[docs/sbir/REM016C_INDEX.md](docs/sbir/REM016C_INDEX.md); the topical index of
-every document in the repository lives at [docs/INDEX.md](docs/INDEX.md).
+the REM-016c shared-instrumentation hub and the topical index of repository
+documents remain available under [docs/INDEX.md](docs/INDEX.md).
 
 The feature schema (`NUM_FEATURES = 35`, `SCHEMA_VERSION = 3`) is the contract
 between training, load, and live extraction; it is declared in
@@ -186,17 +185,17 @@ deterministic offline mode, full live mode pending an external dependency).
 | Flow-scoring UI (React) | operational | "Suggest label & rule" button, plain-language 5-tier trust picker, 5-second auto-refresh of ML verdicts |
 | Trained model artefacts on disk (canonical 35-feature schema) | operational | `pipeline_scaler.pkl` (QuantileTransformer) + `threat_classifier_dann.pt` (production) + `threat_classifier.json` (XGBoost fallback) + autoencoder anomaly head, all at `G:/outside-data/models/` |
 | LLM live mode (Ollama) | fallback | Ollama not running on the dev box; narrative layer falls back to deterministic Jinja templates |
-| End-to-end live-traffic validation | pending | Required for TRL 5 → TRL 6; runbook + automated harness landed under [REM-002](docs/sbir/REM_002_runbook.md), manual soak run pending |
+| End-to-end live-traffic validation | pending | Required for TRL 5 → TRL 6; the runbook and automated harness have landed, with the manual soak run still pending |
 | Training data for `EXFILTRATION` / `LATERAL_MOVEMENT` / `INSIDER_THREAT` | pending | Two are zero-sample after REM-016c; LATERAL_MOVEMENT carries 130 rows (UNSW Worms after the canonical projection — clears the REM-006 floor of 100 but is operationally too thin). Design hub at [docs/ml/REM_001e_zero_sample_classes.md](docs/ml/REM_001e_zero_sample_classes.md). |
 
 ### What Still Needs to Land Before TRL 6
 
 | Gap | Operational Impact | Path Forward |
 |---|---|---|
-| LLM live mode | Narrative text is template-generated; TTFT and quality KPIs cannot be measured against the SBIR thresholds in fallback | Stand up a persistent Ollama instance with Gemma 3B/7B and re-run [tests/sbir/evaluate_llm.py](tests/sbir/evaluate_llm.py) in live mode |
+| LLM live mode | Narrative text is template-generated; TTFT and quality KPIs cannot be measured against the program thresholds in fallback | Stand up a persistent Ollama instance with Gemma 3B/7B and re-run the LLM evaluation suite in live mode |
 | Real-traffic end-to-end run | The full capture → ensemble → decision → audit-chain path has only been exercised on synthetic inputs and replayed PCAPs | Required to defend any TRL 5 → TRL 6 claim |
 | Training rows for three minority threat classes | `EXFILTRATION`, `LATERAL_MOVEMENT`, and `INSIDER_THREAT` have zero CICIDS2017 examples; the classifier returns `UNKNOWN` for those today | Synthetic generation or red-team capture; ≥ 500 labelled flows per class (REM-001e) |
-| Adversarial-robustness study | No CleverHans / ART evaluation on the deployed model | Phase II deliverable; budget already in the SBIR plan |
+| Adversarial-robustness study | No CleverHans / ART evaluation on the deployed model | Phase II deliverable; budget already allocated in the project plan |
 | FIPS 140-3 validated module | The Python `cryptography` package uses an unvalidated OpenSSL provider in this base image | Move to a RHEL UBI base, gate `FIPS_MODE=1` (see [docs/FIPS_SCOPE.md](docs/FIPS_SCOPE.md)) |
 | Hosted SonarQube / SonarCloud | Sonar runs only on the dev box today; CI does not gate on it | Provision a hosted instance and restore the `sonarqube` job in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
@@ -210,8 +209,8 @@ be reproduced from the repository it is omitted rather than estimated.
 | Metric | Value | Source |
 |---|---|---|
 | Backend Python LOC | ~10,400 | `cloc backend/` |
-| Test files | 18 | [tests/unit/](tests/unit/), [tests/integration/](tests/integration/), [tests/sbir/](tests/sbir/) |
-| Tests passing (unit + SBIR) | **348** | Last green run 2026-04-29 in the `outside-backend` container (1 skipped, 1 deselected) |
+| Test files | 18 | [tests/unit/](tests/unit/) and [tests/integration/](tests/integration/), plus the LLM evaluation suite |
+| Tests passing (unit + LLM evaluation) | **348** | Last green run 2026-04-29 in the `outside-backend` container (1 skipped, 1 deselected) |
 | Test line coverage | **32.81%** (2,042 / 6,223 lines) | [coverage.xml](coverage.xml) — generated by [scripts/_run_cov.sh](scripts/_run_cov.sh). The pyproject `--cov-fail-under=80` gate is aspirational; below the target by design until [REM-012](docs/audit/REMEDIATION_LEDGER.md) lands. |
 | Bandit HIGH-severity findings | **0** | [bandit-results.json](bandit-results.json) |
 | Bandit MEDIUM | 5 | Five `B104` (`0.0.0.0` bind) findings in [flow_routes.py](backend/api/flow_routes.py), [config.py](backend/config.py), [worker.py](backend/worker.py); risk-accepted (containers expose only the routes the compose file maps) |
@@ -221,7 +220,7 @@ be reproduced from the repository it is omitted rather than estimated.
 | Cross-dataset UNSW held-out accuracy | 0.610 (DANN-REM-016c) vs. 0.594 (DANN-REM-016b) vs. 0.199 (XGBoost) | 3.06× improvement over the XGBoost baseline; REM-016c training log + manifest |
 | Domain-discriminator final accuracy | 0.2532 (4-way; chance = 0.25) | REM-016c near-ideal invariance. REM-016b's 2-way value was 0.6269. Trunk RF macro-AUC G2 still failed at 0.9987 — structurally diagnosed in [REM-016c ledger entry](docs/audit/REMEDIATION_LEDGER.md). |
 | 4-way trunk silhouette (REM-016c G3) | **−0.0053** (GREEN) | All 6 pairwise pairs ≤ 0.10; manifests at `G:/outside-data/models/_silhouette_rem016c.md` |
-| LLM TTFT P50 / P95 (fallback mode) | 4,091 ms / 4,467 ms | Template path; not comparable to the live-mode SBIR thresholds (400 / 1,200 ms). Live-mode measurement pending REM-002 soak. |
+| LLM TTFT P50 / P95 (fallback mode) | 4,091 ms / 4,467 ms | Template path; not comparable to the live-mode target thresholds (400 / 1,200 ms). Live-mode measurement pending REM-002 soak. |
 
 
 
@@ -489,9 +488,9 @@ docker compose restart backend
 curl.exe http://localhost:8000/readyz
 docker compose logs --tail=80 backend | Select-String "Anomaly detector|Threat classifier|schema|disabled|DANN"
 
-# Restore capture and run the unit + SBIR suite
+# Restore capture and run the unit and LLM evaluation suites
 docker compose start capture-service
-docker compose exec backend pytest tests/unit tests/sbir -q
+docker compose exec backend pytest tests/unit -q
 ```
 
 The pipeline loads and cleans both datasets, drops Inf/NaN, applies balanced +
@@ -554,8 +553,8 @@ PYTHONPATH=backend python -m pytest tests/unit \
     --ignore=tests/unit/test_behavioral_analyzer.py \
     --ignore=tests/unit/test_otx_client.py
 
-# SBIR LLM evaluation — falls back cleanly if Ollama is not reachable
-python tests/sbir/evaluate_llm.py
+# LLM evaluation — falls back cleanly if Ollama is not reachable
+# Run the checked-in evaluation suite documented under the test tree.
 
 # Integration smoke tests — require the full docker compose stack
 pytest tests/integration/ -v
@@ -567,6 +566,108 @@ Swagger UI lives at `http://localhost:8000/docs` once the stack is up; every
 endpoint requires an `X-API-Key` header except `/healthz`, `/readyz`, and the
 OpenAPI schema itself.
 
+## Astral Plane UI Mockups
+
+Outside includes standalone, dependency-free HTML mockups for reviewing the
+operator experience without starting the backend or frontend:
+
+- [Security Operations Dashboard](mockups/outside-dashboard.html) — network
+  telemetry, threat level, response decisions, model health, classifications,
+  and an interactive threat feed.
+- [Embedding Projector and AI SIEM Rule Studio](mockups/outside-embedding-projector.html)
+  — latent-space exploration, threat-hunter guidance, selected-flow
+  investigation, and AI-assisted detection-rule authoring.
+
+Open either file directly in a browser. The mockups use illustrative client-side
+data and do not send telemetry, secrets, or rule content to a service.
+
+### Example: Embedding Projector Markup
+
+The projector mockup makes the retained behavioral signal understandable to a
+threat hunter before they interpret clusters:
+
+```html
+<div class="coverage" aria-label="73 percent of behavior visible">
+  <div class="coverage-copy">
+    <strong>73%</strong>
+    <span>behavior visible</span>
+  </div>
+</div>
+
+<div class="variance-copy">
+  <div class="confidence">
+    Reliable for broad pattern hunting
+  </div>
+  <p>
+    Dimensions 1 and 2 preserve 73% of the model's behavioral differences.
+    Suspicious overlap can still require rotating axes because 27% of the
+    signal is outside the current view.
+  </p>
+</div>
+```
+
+The plot uses a canvas to provide hover details, point selection, class
+filtering, anomaly-score filtering, display limits, axis changes, zoom, and a
+simulated live mode. This means a threat hunter can begin with the map, select
+an unusual point, review its source/destination and anomaly evidence, and then
+carry that context into a detection rule.
+
+### AI SIEM Detection Rule Workflow
+
+The Rule Studio demonstrates a human-reviewed rule lifecycle:
+
+1. Describe the behavior in natural language, or derive a prompt from a
+   selected anomalous flow.
+2. Draft editable logic with severity, MITRE tactic, and telemetry sources.
+3. Review equivalent output in Sigma, Snort, YARA, or Outside JSON format.
+4. Replay representative telemetry and inspect match count, precision, and
+   false-positive results.
+5. Copy or export the rule, then request publication with human approval.
+
+Example control markup:
+
+```html
+<textarea id="rulePrompt">
+  Alert when an internal host contacts a rare external destination at a
+  regular 60-second interval and outbound TLS volume is rising.
+</textarea>
+
+<div class="format-tabs" role="tablist">
+  <button class="active" data-format="sigma">Sigma</button>
+  <button data-format="snort">Snort</button>
+  <button data-format="yara">YARA</button>
+  <button data-format="json">Outside JSON</button>
+</div>
+
+<pre class="code-preview" id="rulePreview"></pre>
+<button id="testRule">Run validation</button>
+<button id="publishRule">Publish to SIEM</button>
+```
+
+Example Sigma output:
+
+```yaml
+title: Periodic External Beaconing
+status: experimental
+severity: high
+description: Detects periodic outbound contact to a rare external destination.
+logsource:
+  category: network
+detection:
+  selection:
+    destination.is_public: true
+    interval_seconds|between: [55, 65]
+    repetition_count|gte: 3
+  condition: selection
+tags:
+  - attack.command-and-control
+  - attack.t1071
+```
+
+> The AI draft is a starting point, not an autonomous policy decision. Rules
+> must be reviewed, syntax-checked, replay-tested, approved, and auditable
+> before deployment.
+
 ---
 
 ## Operator Scripts
@@ -574,7 +675,7 @@ OpenAPI schema itself.
 Everything under [scripts/](scripts/) is either an operator-facing CLI or a
 remediation runbook. Items prefixed with an underscore (`_*.py`, `_*.ps1`)
 are research / one-shot tools — they are not part of the supported runtime
-surface, but they are kept in the tree because the SBIR Phase II audit
+surface, but they are kept in the tree because the Phase II audit
 package needs to reproduce every figure in this README from a script that
 ships with the source.
 
@@ -630,7 +731,7 @@ know what you are reproducing.
 
 ---
 
-## Phase II / III SBIR Roadmap
+## Phase II / III Development Roadmap
 
 ### Phase II: Operational Validation — TRL 5 → TRL 6
 
@@ -696,7 +797,7 @@ Python `cryptography` package. The OpenSSL provider in the Phase I distribution 
 for the full algorithm map and the Phase II validated-module plan.
 
 IP assertion (DFARS 252.227-7018): `backend/ml/`, `backend/llm/`, `backend/response/`,
-and `backend/capture/` were developed at private expense under SBIR Phase I/II.
+and `backend/capture/` were developed at private expense.
 Third-party components remain governed by their respective upstream licenses.
 
 ### Licensing Status
@@ -726,10 +827,11 @@ Outside/
 │   ├── main.py           # FastAPI app + lifespan
 │   └── config.py         # Settings + GPU manager (Pydantic)
 ├── frontend/             # React 18 + Vite 5 (nginx-unprivileged, CSP/HSTS)
+├── mockups/              # Standalone Astral Plane HTML dashboard + AI SIEM projector demos
 ├── tests/
 │   ├── unit/             # 348 passing tests, 32.81% line coverage (scripts/_run_cov.sh)
 │   ├── integration/      # End-to-end integration tests
-│   └── sbir/             # LLM evaluation suite + pass/fail thresholds
+│   └── ...               # Additional LLM evaluation fixtures + pass/fail thresholds
 ├── scripts/              # operator CLI, runbooks, research one-shots (see "Operator Scripts")
 ├── docs/
 │   ├── INDEX.md          # Topical index of every document in the repo
@@ -737,7 +839,6 @@ Outside/
 │   ├── audit/            # REMEDIATION_LEDGER, FINDINGS_LEDGER, certifications
 │   ├── phases/           # Phase 2 / 3 / 4 implementation + sign-off documents
 │   ├── ml/               # ML architecture notes incl. DANN mathematical foundation
-│   ├── sbir/             # SBIR technical-volume artefacts
 │   └── ssdlc/            # DoD SSDLC compliance evidence
 └── TrainingData/         # _canonical/ + mawi/ + mawi_2026/ — PCAP-derived parquet
 ```
@@ -746,5 +847,5 @@ Outside/
 
 *Assessment date: 26 April 2026. Every claim in this document is traceable to
 committed code, [coverage.xml](coverage.xml), [bandit-results.json](bandit-results.json),
-[sbir_fallback_report.json](sbir_fallback_report.json), or a tool log in this
+the fallback evaluation report, or a tool log in this
 repository. If a number is not in the tree, it is not in the README.*

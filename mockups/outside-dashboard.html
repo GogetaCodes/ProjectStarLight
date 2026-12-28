@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outside — Security Operations Dashboard</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #05060f;
+      --sidebar: #0b0d19;
+      --panel: rgba(13, 14, 27, .88);
+      --panel-2: #141426;
+      --line: #28263b;
+      --text: #e7e3ee;
+      --muted: #6f6c84;
+      --cyan: #b59aff;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --orange: #fb923c;
+      --red: #f87171;
+      --purple: #c084fc;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background:
+        radial-gradient(circle at 72% -10%, rgba(118, 83, 207, .18), transparent 32rem),
+        radial-gradient(circle at 8% 105%, rgba(103, 217, 209, .07), transparent 34rem),
+        var(--bg);
+      color: var(--text);
+      font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    button, input { font: inherit; }
+    button { color: inherit; }
+
+    .shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 20;
+      display: flex;
+      width: 244px;
+      flex-direction: column;
+      border-right: 1px solid var(--line);
+      background: rgba(8, 15, 32, .96);
+      backdrop-filter: blur(18px);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      height: 80px;
+      padding: 0 22px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand-mark {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid rgba(181, 154, 255, .25);
+      border-radius: 9px;
+      background: linear-gradient(145deg, rgba(118, 83, 207, .18), rgba(118, 83, 207, .03));
+      box-shadow: 0 0 28px rgba(146, 112, 238, .09);
+      color: var(--cyan);
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+    .brand p {
+      margin: 1px 0 0;
+      color: #475569;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: .22em;
+      text-transform: uppercase;
+    }
+    .nav { flex: 1; overflow: auto; padding: 16px 12px; }
+    .nav-label {
+      margin: 8px 10px;
+      color: #334155;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .15em;
+      text-transform: uppercase;
+    }
+    .nav button {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 11px;
+      margin: 2px 0;
+      padding: 10px 11px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: #94a3b8;
+      cursor: pointer;
+      text-align: left;
+      transition: .18s ease;
+    }
+    .nav button:hover { background: #111c31; color: #e2e8f0; }
+    .nav button.active {
+      background: rgba(118, 83, 207, .12);
+      color: #d2c0ff;
+      box-shadow: inset 2px 0 0 rgba(181, 154, 255, .8);
+    }
+    .nav svg { width: 17px; height: 17px; }
+    .nav .badge {
+      margin-left: auto;
+      border-radius: 999px;
+      background: rgba(248, 113, 113, .12);
+      color: #fca5a5;
+      padding: 1px 7px;
+      font-size: 10px;
+    }
+    .sidebar-footer {
+      padding: 16px 20px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .status-line { display: flex; align-items: center; gap: 8px; }
+    .pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 0 5px rgba(52, 211, 153, .09);
+    }
+    .main { width: calc(100% - 244px); margin-left: 244px; }
+    .content { width: min(1580px, 100%); margin: 0 auto; padding: 28px; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    h2 { margin: 0; font-size: 25px; letter-spacing: -.035em; }
+    .subtitle { margin-top: 4px; color: var(--muted); font-size: 13px; }
+    .toolbar { display: flex; align-items: center; gap: 10px; }
+    .chip {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 32px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 0 11px;
+      background: rgba(15, 23, 42, .7);
+      color: #94a3b8;
+      font-size: 11px;
+    }
+    .chip.live {
+      border-color: rgba(52, 211, 153, .25);
+      background: rgba(52, 211, 153, .08);
+      color: #6ee7b7;
+    }
+    .icon-button {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--panel);
+      cursor: pointer;
+    }
+    .grid { display: grid; gap: 18px; }
+    .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
+    .primary-grid { grid-template-columns: minmax(0, 2fr) minmax(280px, .9fr); margin-bottom: 18px; }
+    .lower-grid { grid-template-columns: minmax(0, 2fr) minmax(280px, .9fr); }
+    .panel {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: linear-gradient(160deg, rgba(20, 20, 38, .94), rgba(8, 9, 19, .94));
+      box-shadow: 0 18px 50px rgba(0, 0, 0, .2);
+      backdrop-filter: blur(18px);
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 17px 18px 0;
+    }
+    .panel-title { margin: 0; font-size: 13px; font-weight: 650; color: #cbd5e1; }
+    .panel-note { color: var(--muted); font-size: 10px; }
+    .stat {
+      position: relative;
+      min-height: 126px;
+      padding: 19px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: linear-gradient(140deg, rgba(20, 20, 38, .96), rgba(8, 9, 19, .9));
+    }
+    .stat::after {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: radial-gradient(circle at 100% 0, var(--accent-soft), transparent 45%);
+      content: "";
+      pointer-events: none;
+    }
+    .stat-top { display: flex; align-items: center; justify-content: space-between; }
+    .stat-name { color: #94a3b8; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .stat-icon {
+      display: grid;
+      width: 33px;
+      height: 33px;
+      place-items: center;
+      border-radius: 9px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .stat-value { margin-top: 14px; font-size: 25px; font-weight: 720; letter-spacing: -.04em; }
+    .stat-meta { margin-top: 3px; color: var(--muted); font-size: 11px; }
+    .trend { margin-left: 7px; color: var(--emerald); font-size: 10px; }
+    .cyan { --accent: #67d9d1; --accent-soft: rgba(103, 217, 209, .1); }
+    .emerald { --accent: var(--emerald); --accent-soft: rgba(52, 211, 153, .1); }
+    .purple { --accent: #b59aff; --accent-soft: rgba(146, 112, 238, .1); }
+    .amber { --accent: var(--amber); --accent-soft: rgba(251, 191, 36, .1); }
+    .red { --accent: var(--red); --accent-soft: rgba(248, 113, 113, .1); }
+    .traffic-panel { min-height: 318px; }
+    .chart-wrap { height: 250px; padding: 12px 13px 12px 9px; }
+    .chart-wrap svg { width: 100%; height: 100%; overflow: visible; }
+    .chart-grid { stroke: #1e293b; stroke-width: 1; }
+    .chart-label { fill: #475569; font-size: 9px; }
+    .gauge-panel { display: flex; min-height: 318px; flex-direction: column; }
+    .gauge-wrap { display: grid; flex: 1; place-items: center; padding-top: 8px; }
+    .gauge { position: relative; width: min(250px, 80%); aspect-ratio: 2 / 1.08; }
+    .gauge svg { width: 100%; height: 100%; }
+    .gauge-value {
+      position: absolute;
+      inset: 49% 0 auto;
+      text-align: center;
+      font-size: 35px;
+      font-weight: 760;
+      letter-spacing: -.06em;
+    }
+    .gauge-label {
+      position: absolute;
+      inset: 78% 0 auto;
+      color: var(--amber);
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: .22em;
+      text-align: center;
+    }
+    .gauge-foot { padding: 0 20px 18px; color: var(--muted); font-size: 11px; text-align: center; }
+    .action-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 18px; }
+    .action {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 13px;
+      background: rgba(2, 6, 23, .25);
+    }
+    .action strong { display: block; margin-top: 8px; font-size: 22px; }
+    .action span { color: var(--muted); font-size: 10px; }
+    .model-list { padding: 15px 18px 19px; }
+    .model { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; padding: 11px 0; border-bottom: 1px solid rgba(30, 41, 59, .65); }
+    .model:last-child { border: 0; }
+    .model-name { color: #cbd5e1; font-size: 12px; }
+    .model-state { color: var(--emerald); font-size: 10px; }
+    .bar { grid-column: 1 / -1; height: 3px; overflow: hidden; border-radius: 99px; background: #172033; }
+    .bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #0891b2, #22d3ee); }
+    .distribution { min-height: 240px; padding: 18px; }
+    .dist-row { display: grid; grid-template-columns: 125px 1fr 34px; align-items: center; gap: 12px; margin: 12px 0; }
+    .dist-row .name { color: #94a3b8; font-size: 11px; }
+    .dist-track { height: 8px; overflow: hidden; border-radius: 99px; background: #152033; }
+    .dist-track i { display: block; height: 100%; border-radius: inherit; }
+    .dist-count { color: #94a3b8; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
+    .feed { margin-top: 18px; }
+    .feed-head { padding-bottom: 13px; border-bottom: 1px solid var(--line); }
+    .feed-tools { display: flex; gap: 8px; }
+    .filter {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 7px 10px;
+      background: #0a1222;
+      color: #cbd5e1;
+      font-size: 11px;
+      outline: 0;
+    }
+    .filter:focus { border-color: rgba(34, 211, 238, .5); }
+    table { width: 100%; border-collapse: collapse; }
+    th { color: #475569; font-size: 10px; font-weight: 650; letter-spacing: .08em; text-align: left; text-transform: uppercase; }
+    th, td { padding: 12px 18px; border-bottom: 1px solid rgba(30, 41, 59, .6); }
+    td { color: #94a3b8; font-size: 12px; }
+    tbody tr { cursor: pointer; transition: background .15s ease; }
+    tbody tr:hover { background: rgba(30, 41, 59, .32); }
+    tbody tr:last-child td { border-bottom: 0; }
+    .severity { display: inline-flex; align-items: center; gap: 6px; text-transform: capitalize; }
+    .severity i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+    .critical { color: #f87171; }
+    .high { color: #fb923c; }
+    .medium { color: #fbbf24; }
+    .low { color: #38bdf8; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+    .action-pill { display: inline-flex; border: 1px solid; border-radius: 999px; padding: 2px 7px; font-size: 9px; font-weight: 700; letter-spacing: .05em; }
+    .action-pill.block { border-color: rgba(248, 113, 113, .3); background: rgba(248, 113, 113, .1); color: #fca5a5; }
+    .action-pill.alert { border-color: rgba(251, 191, 36, .3); background: rgba(251, 191, 36, .1); color: #fcd34d; }
+    .action-pill.monitor { border-color: rgba(56, 189, 248, .3); background: rgba(56, 189, 248, .1); color: #7dd3fc; }
+    .score { min-width: 28px; color: #e2e8f0; font-weight: 650; }
+    .drawer {
+      position: fixed;
+      z-index: 50;
+      inset: 0 0 0 auto;
+      width: min(430px, 92vw);
+      border-left: 1px solid var(--line);
+      background: #091121;
+      box-shadow: -25px 0 80px rgba(0, 0, 0, .45);
+      transform: translateX(105%);
+      transition: transform .22s ease;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 22px; border-bottom: 1px solid var(--line); }
+    .drawer-content { padding: 22px; }
+    .detail-title { margin: 14px 0 20px; font-size: 20px; }
+    .detail-grid { display: grid; grid-template-columns: 110px 1fr; gap: 11px; font-size: 12px; }
+    .detail-grid dt { color: var(--muted); }
+    .detail-grid dd { margin: 0; color: #cbd5e1; }
+    .close {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #111b30;
+      cursor: pointer;
+      padding: 6px 9px;
+    }
+    .mobile-toggle { display: none; }
+
+    @media (max-width: 1100px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .primary-grid, .lower-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 760px) {
+      .sidebar { transform: translateX(-100%); transition: transform .22s ease; }
+      .sidebar.open { transform: translateX(0); }
+      .main { width: 100%; margin-left: 0; }
+      .content { padding: 18px 14px; }
+      .mobile-toggle { display: grid; }
+      .topbar { align-items: flex-start; }
+      .toolbar .time-chip { display: none; }
+      .stats { grid-template-columns: 1fr 1fr; }
+      .action-row { grid-template-columns: 1fr 1fr; }
+      th:nth-child(4), td:nth-child(4), th:nth-child(5), td:nth-child(5) { display: none; }
+      .panel { border-radius: 11px; }
+    }
+    @media (max-width: 480px) {
+      .stats { grid-template-columns: 1fr; }
+      .dist-row { grid-template-columns: 95px 1fr 28px; }
+      .feed-tools { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M12 3l8 3v5c0 5-3.3 8.2-8 10-4.7-1.8-8-5-8-10V6l8-3z"/>
+            <path d="M8.5 12l2.2 2.2 4.8-5"/>
+          </svg>
+        </div>
+        <div><h1>Outside</h1><p>Cyber Defense</p></div>
+      </div>
+      <nav class="nav" aria-label="Primary navigation">
+        <div class="nav-label">Operations</div>
+        <button class="active"><span>▦</span> Dashboard</button>
+        <button><span>⌁</span> Traffic</button>
+        <button><span>△</span> Threats <span class="badge">7</span></button>
+        <div class="nav-label">Intelligence</div>
+        <button><span>◈</span> ML Models</button>
+        <button><span>⌕</span> Explainability</button>
+        <button><span>≋</span> Signatures</button>
+        <button><span>◇</span> Embedding Projector</button>
+        <button><span>◎</span> Threat Intel</button>
+        <div class="nav-label">Analysis</div>
+        <button><span>⚗</span> Flow Scoring</button>
+        <button><span>⚙</span> Settings</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div class="status-line"><span class="pulse"></span><span>All systems operational</span></div>
+        <div style="margin: 7px 0 0 15px">Outside v1.0.0-phase2</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <header class="topbar">
+          <div style="display:flex;align-items:center;gap:12px">
+            <button class="icon-button mobile-toggle" id="menuButton" aria-label="Open navigation">☰</button>
+            <div>
+              <h2>Security Overview</h2>
+              <div class="subtitle">Real-time network defense and threat intelligence</div>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div class="chip live"><span class="pulse" style="width:5px;height:5px"></span> Live telemetry</div>
+            <div class="chip time-chip">Last update: <span id="clock">18:33:52</span></div>
+            <button class="icon-button" id="refresh" aria-label="Refresh telemetry">↻</button>
+          </div>
+        </header>
+
+        <section class="grid stats" aria-label="System metrics">
+          <article class="stat cyan">
+            <div class="stat-top"><span class="stat-name">Total packets</span><span class="stat-icon">⌁</span></div>
+            <div class="stat-value" data-base="1284472">1,284,472</div>
+            <div class="stat-meta">Captured since start <span class="trend">+4.8%</span></div>
+          </article>
+          <article class="stat emerald">
+            <div class="stat-top"><span class="stat-name">Active flows</span><span class="stat-icon">⌘</span></div>
+            <div class="stat-value" data-base="2418">2,418</div>
+            <div class="stat-meta">18,903 total flows</div>
+          </article>
+          <article class="stat purple">
+            <div class="stat-top"><span class="stat-name">Data volume</span><span class="stat-icon">◒</span></div>
+            <div class="stat-value">842.6 GB</div>
+            <div class="stat-meta">Total bytes processed</div>
+          </article>
+          <article class="stat amber">
+            <div class="stat-top"><span class="stat-name">Inference</span><span class="stat-icon">▥</span></div>
+            <div class="stat-value">12.4 <span style="font-size:13px;color:#64748b">ms</span></div>
+            <div class="stat-meta">RTX 2070 Super · 62% util.</div>
+          </article>
+        </section>
+
+        <section class="grid primary-grid">
+          <article class="panel traffic-panel">
+            <div class="panel-head">
+              <div><h3 class="panel-title">Packet Volume</h3><div class="panel-note">Processed packets per minute</div></div>
+              <div class="panel-note">LAST 30 MINUTES</div>
+            </div>
+            <div class="chart-wrap">
+              <svg viewBox="0 0 900 240" preserveAspectRatio="none" role="img" aria-label="Packet volume trending upward">
+                <defs>
+                  <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#9270ee" stop-opacity=".34"/>
+                    <stop offset="1" stop-color="#9270ee" stop-opacity="0"/>
+                  </linearGradient>
+                  <filter id="glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                </defs>
+                <g class="chart-grid">
+                  <line x1="55" y1="25" x2="880" y2="25"/><line x1="55" y1="75" x2="880" y2="75"/>
+                  <line x1="55" y1="125" x2="880" y2="125"/><line x1="55" y1="175" x2="880" y2="175"/>
+                </g>
+                <g class="chart-label">
+                  <text x="12" y="29">12K</text><text x="12" y="79">9K</text><text x="12" y="129">6K</text><text x="12" y="179">3K</text>
+                  <text x="52" y="218">18:04</text><text x="240" y="218">18:11</text><text x="430" y="218">18:18</text>
+                  <text x="620" y="218">18:25</text><text x="822" y="218">18:33</text>
+                </g>
+                <path d="M55 171 L85 164 L116 168 L146 148 L176 157 L205 132 L235 141 L265 112 L296 125 L326 92 L356 105 L386 77 L416 92 L447 68 L477 83 L507 62 L537 77 L568 48 L598 58 L628 42 L658 70 L688 47 L718 54 L748 32 L778 44 L808 27 L838 39 L870 18 L870 205 L55 205Z" fill="url(#area)"/>
+                <path d="M55 171 L85 164 L116 168 L146 148 L176 157 L205 132 L235 141 L265 112 L296 125 L326 92 L356 105 L386 77 L416 92 L447 68 L477 83 L507 62 L537 77 L568 48 L598 58 L628 42 L658 70 L688 47 L718 54 L748 32 L778 44 L808 27 L838 39 L870 18" fill="none" stroke="#9270ee" stroke-width="1.9" filter="url(#glow)"/>
+                <circle cx="870" cy="18" r="4" fill="#b59aff"/>
+              </svg>
+            </div>
+          </article>
+
+          <article class="panel gauge-panel">
+            <div class="panel-head"><h3 class="panel-title">Threat Level</h3><span class="panel-note">ENSEMBLE SCORE</span></div>
+            <div class="gauge-wrap">
+              <div class="gauge">
+                <svg viewBox="0 0 260 135">
+                  <path d="M20 120 A110 110 0 0 1 240 120" fill="none" stroke="#172033" stroke-width="16" stroke-linecap="round"/>
+                  <path d="M20 120 A110 110 0 0 1 240 120" fill="none" stroke="url(#gaugeGradient)" stroke-width="16" stroke-linecap="round" stroke-dasharray="345.6" stroke-dashoffset="204"/>
+                  <defs><linearGradient id="gaugeGradient"><stop stop-color="#34d399"/><stop offset=".48" stop-color="#fbbf24"/><stop offset="1" stop-color="#f87171"/></linearGradient></defs>
+                </svg>
+                <div class="gauge-value">41</div>
+                <div class="gauge-label">MODERATE</div>
+              </div>
+            </div>
+            <div class="gauge-foot">Average score across 30 active threat signals</div>
+          </article>
+        </section>
+
+        <section class="grid lower-grid">
+          <article class="panel">
+            <div class="panel-head"><h3 class="panel-title">Response Decisions</h3><span class="panel-note">LIVE</span></div>
+            <div class="action-row">
+              <div class="action red"><span>BLOCK</span><strong>14</strong><span>Automated</span></div>
+              <div class="action amber"><span>ALERT</span><strong>27</strong><span>Operator review</span></div>
+              <div class="action cyan"><span>MONITOR</span><strong>186</strong><span>Under observation</span></div>
+              <div class="action emerald"><span>ALLOW</span><strong>2.1K</strong><span>Verified safe</span></div>
+            </div>
+          </article>
+          <article class="panel">
+            <div class="panel-head"><h3 class="panel-title">Model Health</h3><span class="panel-note">5 / 5 LOADED</span></div>
+            <div class="model-list">
+              <div class="model"><span class="model-name">DANN classifier</span><span class="model-state">Operational</span><div class="bar"><i style="width:96%"></i></div></div>
+              <div class="model"><span class="model-name">Signature engine</span><span class="model-state">Operational</span><div class="bar"><i style="width:100%"></i></div></div>
+              <div class="model"><span class="model-name">Payload analyzer</span><span class="model-state">Operational</span><div class="bar"><i style="width:88%"></i></div></div>
+              <div class="model"><span class="model-name">Anomaly detector</span><span class="model-state">Operational</span><div class="bar"><i style="width:92%"></i></div></div>
+            </div>
+          </article>
+        </section>
+
+        <section class="panel" style="margin-top:18px">
+          <div class="panel-head"><h3 class="panel-title">Classification Distribution</h3><span class="panel-note">2,418 LIVE FLOWS</span></div>
+          <div class="distribution">
+            <div class="dist-row"><span class="name">Benign</span><div class="dist-track"><i style="width:88%;background:#34d399"></i></div><span class="dist-count">2.1K</span></div>
+            <div class="dist-row"><span class="name">Reconnaissance</span><div class="dist-track"><i style="width:42%;background:#22d3ee"></i></div><span class="dist-count">184</span></div>
+            <div class="dist-row"><span class="name">Web attack</span><div class="dist-track"><i style="width:27%;background:#fbbf24"></i></div><span class="dist-count">87</span></div>
+            <div class="dist-row"><span class="name">Denial of service</span><div class="dist-track"><i style="width:19%;background:#fb923c"></i></div><span class="dist-count">39</span></div>
+            <div class="dist-row"><span class="name">C2 communication</span><div class="dist-track"><i style="width:13%;background:#f87171"></i></div><span class="dist-count">18</span></div>
+          </div>
+        </section>
+
+        <section class="panel feed">
+          <div class="panel-head feed-head">
+            <div><h3 class="panel-title">Live Threat Feed</h3><div class="panel-note">Select an event to inspect its evidence trail</div></div>
+            <div class="feed-tools">
+              <input class="filter" id="search" type="search" placeholder="Search source, type, IP…" aria-label="Filter threats">
+              <select class="filter" id="severityFilter" aria-label="Filter severity">
+                <option value="all">All severities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Severity</th><th>Detection</th><th>Source → Destination</th><th>Action</th><th>Score</th><th>Time</th></tr></thead>
+            <tbody id="feedBody"></tbody>
+          </table>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <aside class="drawer" id="drawer" aria-label="Threat details">
+    <div class="drawer-head"><strong>Threat Investigation</strong><button class="close" id="closeDrawer">Close</button></div>
+    <div class="drawer-content" id="drawerContent"></div>
+  </aside>
+
+  <script>
+    const threats = [
+      { severity: 'critical', type: 'C2 beacon detected', source: '185.220.101.47', destination: '10.0.4.18:443', action: 'BLOCK', score: .96, time: '18:33:49', tactic: 'TA0011 · Command and Control', evidence: 'Periodic TLS beaconing at 60-second intervals matched 4 threat-intelligence pulses.' },
+      { severity: 'high', type: 'SQL injection pattern', source: '91.240.118.22', destination: '10.0.2.31:8080', action: 'BLOCK', score: .89, time: '18:33:38', tactic: 'TA0001 · Initial Access', evidence: 'Payload signature and anomaly engine corroborated a UNION SELECT injection sequence.' },
+      { severity: 'high', type: 'Port scan burst', source: '45.155.205.19', destination: '10.0.0.0/24', action: 'ALERT', score: .82, time: '18:33:21', tactic: 'TA0043 · Reconnaissance', evidence: '1,842 connection attempts across 27 destination ports in an 18-second window.' },
+      { severity: 'medium', type: 'Suspicious DNS tunnel', source: '10.0.5.44', destination: 'resolver.outside.net:53', action: 'MONITOR', score: .67, time: '18:32:58', tactic: 'TA0011 · Command and Control', evidence: 'High-entropy subdomain labels and request cadence exceeded the DNS baseline.' },
+      { severity: 'low', type: 'Unusual flow volume', source: '10.0.7.12', destination: '172.217.12.14:443', action: 'MONITOR', score: .38, time: '18:32:43', tactic: 'TA0010 · Exfiltration', evidence: 'Outbound byte volume is 3.2 standard deviations above the host baseline.' }
+    ];
+
+    const body = document.getElementById('feedBody');
+    function renderFeed() {
+      const query = document.getElementById('search').value.toLowerCase();
+      const severity = document.getElementById('severityFilter').value;
+      const visible = threats.filter(t =>
+        (severity === 'all' || t.severity === severity) &&
+        Object.values(t).some(v => String(v).toLowerCase().includes(query))
+      );
+      body.innerHTML = visible.map((t, index) => `
+        <tr data-index="${threats.indexOf(t)}">
+          <td><span class="severity ${t.severity}"><i></i>${t.severity}</span></td>
+          <td style="color:#cbd5e1">${t.type}</td>
+          <td class="mono">${t.source} → ${t.destination}</td>
+          <td><span class="action-pill ${t.action.toLowerCase()}">${t.action}</span></td>
+          <td class="score">${Math.round(t.score * 100)}</td>
+          <td class="mono">${t.time}</td>
+        </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;padding:32px">No matching detections</td></tr>';
+    }
+    document.getElementById('search').addEventListener('input', renderFeed);
+    document.getElementById('severityFilter').addEventListener('change', renderFeed);
+    renderFeed();
+
+    const drawer = document.getElementById('drawer');
+    body.addEventListener('click', event => {
+      const row = event.target.closest('tr[data-index]');
+      if (!row) return;
+      const t = threats[Number(row.dataset.index)];
+      document.getElementById('drawerContent').innerHTML = `
+        <span class="severity ${t.severity}"><i></i>${t.severity} severity</span>
+        <h3 class="detail-title">${t.type}</h3>
+        <dl class="detail-grid">
+          <dt>Source</dt><dd class="mono">${t.source}</dd>
+          <dt>Destination</dt><dd class="mono">${t.destination}</dd>
+          <dt>Ensemble score</dt><dd>${Math.round(t.score * 100)} / 100</dd>
+          <dt>Response</dt><dd><span class="action-pill ${t.action.toLowerCase()}">${t.action}</span></dd>
+          <dt>MITRE tactic</dt><dd>${t.tactic}</dd>
+          <dt>Detected</dt><dd>${t.time}</dd>
+        </dl>
+        <div style="margin-top:25px;padding:16px;border:1px solid #1e293b;border-radius:10px;background:#0d1729">
+          <div style="color:#94a3b8;font-size:10px;letter-spacing:.12em;text-transform:uppercase">Evidence summary</div>
+          <p style="color:#cbd5e1;font-size:12px">${t.evidence}</p>
+        </div>`;
+      drawer.classList.add('open');
+    });
+    document.getElementById('closeDrawer').addEventListener('click', () => drawer.classList.remove('open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') drawer.classList.remove('open'); });
+
+    function updateClock() {
+      document.getElementById('clock').textContent = new Date().toLocaleTimeString([], { hour12: false });
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+    document.getElementById('refresh').addEventListener('click', event => {
+      event.currentTarget.style.transform = 'rotate(360deg)';
+      setTimeout(() => event.currentTarget.style.transform = '', 300);
+      document.querySelectorAll('[data-base]').forEach(el => {
+        const next = Number(el.dataset.base) + Math.floor(Math.random() * 200);
+        el.dataset.base = next;
+        el.textContent = next.toLocaleString();
+      });
+    });
+    document.getElementById('menuButton').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('open'));
+    document.querySelectorAll('.nav button').forEach(button => button.addEventListener('click', () => {
+      document.querySelectorAll('.nav button').forEach(item => item.classList.remove('active'));
+      button.classList.add('active');
+      document.getElementById('sidebar').classList.remove('open');
+    }));
+  </script>
+</body>
+</html>
